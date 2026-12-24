@@ -320,6 +320,12 @@ bool PythonBridge::BootstrapSupportScript() {
     plaintext.append("\n");
     plaintext.append(kMovementScript);
 
+    static const char kNoFallDamageScript[] =
+#include "NoFallDamageScript.inc"
+    ;
+    plaintext.append("\n");
+    plaintext.append(kNoFallDamageScript);
+
     std::string escaped;
     escaped.reserve(plaintext.size() + 256);
     for (unsigned char c : plaintext) {
@@ -397,6 +403,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         bool noGrass;
         bool speedHackEnabled;
         bool wallWalkEnabled;
+        bool noFallDamageEnabled;
         int hitEffectMode;
         bool gunScaleEnabled;
         bool lootEsp;
@@ -444,6 +451,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
     sig.speedHackEnabled = cfg.speedHackEnabled;
     sig.speedHackScale = cfg.speedHackScale;
     sig.wallWalkEnabled = cfg.wallWalkEnabled;
+    sig.noFallDamageEnabled = cfg.noFallDamageEnabled;
     sig.hitEffectMode = cfg.hitEffectMode;
     sig.gunScaleEnabled = cfg.gunScaleEnabled;
     sig.gunScale = cfg.gunScale;

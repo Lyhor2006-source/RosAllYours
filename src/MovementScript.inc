@@ -1,16 +1,22 @@
 R"POSEIDON_MOVE(
 # -*- coding: utf-8 -*-
 import BigWorld
+import gc
 import os
 import time
 
 _PB_MOVE_STATE = globals().setdefault('_PB_MOVE_STATE', {
     'speed_scale': 1.0,
     'wall_walk': False,
+    'orig_speed_rate': None,
+    'speed_rate_applied': False,
     'orig_speeds': {},
+    'orig_filters': {},
     'orig_col': {},
-    'orig_walk_dir_fn': None,
-    'hooked_cc_type': None,
+    'ground_group': 0,
+    'cached_cc': None,
+    'last_gc_scan': 0.0,
+    'last_walk_vec': None,
     'timer_id': None,
 })
 
@@ -33,7 +39,112 @@ def _pb_move_read_cfg():
         return None
 
 
+def _pb_move_is_character(obj):
+    if obj is None:
+        return False
+    try:
+        if type(obj).__name__ == 'Character':
+            return True
+    except Exception:
+        pass
+    return (
+        hasattr(obj, 'setWalkDirection') and
+        (hasattr(obj, 'filter') or hasattr(obj, 'groundGroup'))
+    )
+
+
+def _pb_move_pos_tuple(obj):
+    if obj is None:
+        return None
+    for attr in ('position', 'world_position'):
+        p = getattr(obj, attr, None)
+        if p is not None:
+            try:
+                return (float(p.x), float(p.y), float(p.z))
+            except Exception:
+                try:
+                    return (float(p[0]), float(p[1]), float(p[2]))
+                except Exception:
+                    pass
+    go = getattr(obj, 'gameObject', None)
+    tr = getattr(go, 'transform', None) if go is not None else None
+    if tr is not None:
+        return _pb_move_pos_tuple(tr)
+    return None
+
+
 def _pb_move_get_char_ctrl(player):
+    st = _PB_MOVE_STATE
+    for attr in ('char_ctrl', 'character_controller', '_char_ctrl',
+                 'charCtrl', '_charCtrl', 'character', '_character',
+                 'cc', 'physics', 'phys', 'motor', '_motor',
+                 'controller', '_controller'):
+        obj = getattr(player, attr, None)
+        if _pb_move_is_character(obj):
+            st['cached_cc'] = obj
+            return obj
+
+    # Bounded BFS (depth <= 3) over player and gameObject attributes
+    queue = [(player, 0)]
+    visited = {id(player)}
+    while queue and len(visited) < 64:
+        cur, depth = queue.pop(0)
+        if depth >= 3:
+            continue
+        try:
+            items = list(vars(cur).values())
+        except Exception:
+            continue
+        for obj in items:
+            if _pb_move_is_character(obj):
+                st['cached_cc'] = obj
+                return obj
+            if obj is not None and id(obj) not in visited and not isinstance(obj, (int, float, str, bytes, bool)):
+                visited.add(id(obj))
+                queue.append((obj, depth + 1))
+
+    # Reuse cached Character if still alive/valid
+    cached = st.get('cached_cc')
+    if cached is not None:
+        try:
+            _ = cached.filter
+            return cached
+        except Exception:
+            st['cached_cc'] = None
+
+    # Rate-limited gc scan for C extension Character closest to player
+    now = time.time()
+    if now - st.get('last_gc_scan', 0.0) >= 1.0:
+        st['last_gc_scan'] = now
+        ppos = _pb_move_pos_tuple(player)
+        best = None
+        best_d2 = None
+        try:
+            for obj in gc.get_objects():
+                if not _pb_move_is_character(obj):
+                    continue
+                if ppos is None:
+                    best = obj
+                    break
+                cpos = _pb_move_pos_tuple(obj)
+                if cpos is None:
+                    if best is None:
+                        best = obj
+                    continue
+                dx = cpos[0] - ppos[0]
+                dy = cpos[1] - ppos[1]
+                dz = cpos[2] - ppos[2]
+                d2 = dx * dx + dy * dy + dz * dz
+                if best_d2 is None or d2 < best_d2:
+                    best_d2 = d2
+                    best = obj
+        except Exception:
+            pass
+        if best is not None:
+            st['cached_cc'] = best
+            return best
+
+    # Legacy fallback if a custom wrapper lacks Character properties
     for attr in ('char_ctrl', 'character_controller', '_char_ctrl', 'cc', 'physics'):
         obj = getattr(player, attr, None)
         if obj is not None:
@@ -43,53 +154,127 @@ def _pb_move_get_char_ctrl(player):
 
 def _pb_move_apply_speed(player, scale):
     st = _PB_MOVE_STATE
+    active = scale > 1.01
+
+    # Primary: NeoX native global speed rate (game3d.set_global_speed_rate)
+    used_native_rate = False
+    try:
+        import game3d
+        if hasattr(game3d, 'set_global_speed_rate'):
+            if active:
+                if st['orig_speed_rate'] is None:
+                    try:
+                        st['orig_speed_rate'] = float(game3d.get_global_speed_rate())
+                    except Exception:
+                        st['orig_speed_rate'] = 1.0
+                try:
+                    cur_rate = float(game3d.get_global_speed_rate())
+                except Exception:
+                    cur_rate = -1.0
+                if abs(cur_rate - scale) > 1e-3:
+                    game3d.set_global_speed_rate(float(scale))
+                st['speed_rate_applied'] = True
+                used_native_rate = True
+            elif st.get('speed_rate_applied'):
+                orig_rate = st['orig_speed_rate'] if st['orig_speed_rate'] is not None else 1.0
+                game3d.set_global_speed_rate(float(orig_rate))
+                st['speed_rate_applied'] = False
+                st['orig_speed_rate'] = None
+                used_native_rate = True
+            else:
+                used_native_rate = True
+    except Exception:
+        pass
+
+    if used_native_rate:
+        return
+
+    # Fallback: scale player speed attributes and Character.getWalkDirection/setWalkDirection
     orig = st['orig_speeds']
-    speed_attrs = (
-        'speed_scale', 'move_speed_scale', 'run_speed_scale',
-        'move_speed', 'run_speed', 'max_speed', 'speed',
-    )
-    for attr in speed_attrs:
+    for attr in ('speed_scale', 'move_speed_scale', 'run_speed_scale',
+                 'move_speed', 'run_speed', 'max_speed', 'speed'):
         try:
             val = getattr(player, attr, None)
             if isinstance(val, (int, float)):
                 if attr not in orig:
                     orig[attr] = float(val)
-                base = orig[attr]
-                target = base * scale if scale > 1.01 else base
+                target = orig[attr] * scale if active else orig[attr]
                 if abs(float(val) - target) > 1e-3:
                     setattr(player, attr, target)
         except Exception:
             pass
 
     cc = _pb_move_get_char_ctrl(player)
-    if cc is not None:
-        cc_type = type(cc)
-        if st['hooked_cc_type'] is not cc_type and hasattr(cc_type, 'set_walk_direction'):
+    if cc is not None and hasattr(cc, 'getWalkDirection') and hasattr(cc, 'setWalkDirection'):
+        if not active:
+            st['last_walk_vec'] = None
+            return
+        try:
+            cur = cc.getWalkDirection()
+            if cur is None:
+                return
+            cx, cy, cz = float(cur.x), float(cur.y), float(cur.z)
+            if cx * cx + cz * cz < 1e-6:
+                st['last_walk_vec'] = None
+                return
+            last = st.get('last_walk_vec')
+            if last is not None:
+                if abs(cx - last[0]) < 1e-2 and abs(cz - last[2]) < 1e-2:
+                    return
+            scaled = cur * scale
             try:
-                orig_fn = getattr(cc_type, 'set_walk_direction')
-                if not getattr(orig_fn, '_pb_wrapped', False):
-                    def _wrapped_walk_dir(self_cc, vec, *args, **kwargs):
-                        sc = _PB_MOVE_STATE.get('speed_scale', 1.0)
-                        if sc > 1.01 and vec is not None:
-                            try:
-                                vec = vec * sc
-                            except Exception:
-                                pass
-                        return orig_fn(self_cc, vec, *args, **kwargs)
-                    _wrapped_walk_dir._pb_wrapped = True
-                    setattr(cc_type, 'set_walk_direction', _wrapped_walk_dir)
-                    st['orig_walk_dir_fn'] = orig_fn
-                    st['hooked_cc_type'] = cc_type
+                scaled.y = cy
             except Exception:
                 pass
+            cc.setWalkDirection(scaled)
+            st['last_walk_vec'] = (float(scaled.x), float(scaled.y), float(scaled.z))
+        except Exception:
+            pass
 
 
 def _pb_move_apply_wall(player, enabled):
     st = _PB_MOVE_STATE
-    orig = st['orig_col']
     cc = _pb_move_get_char_ctrl(player)
     if cc is None:
         return
+
+    # Primary: PhysX Character.filter + Character.groundGroup (verified in client arm64)
+    if hasattr(cc, 'filter'):
+        try:
+            cur_filter = int(cc.filter)
+            key = id(cc)
+            if key not in st['orig_filters']:
+                st['orig_filters'][key] = (cc, cur_filter)
+            orig_filter = st['orig_filters'][key][1]
+
+            if hasattr(cc, 'groundGroup'):
+                try:
+                    gg = int(cc.groundGroup)
+                    if gg != 0 and (orig_filter & gg) != 0:
+                        st['ground_group'] = gg
+                except Exception:
+                    pass
+
+            if enabled:
+                gg = st.get('ground_group', 0)
+                if gg != 0 and (orig_filter & gg) != 0:
+                    target = orig_filter & gg
+                elif (orig_filter & 1) != 0:
+                    target = orig_filter & 1
+                else:
+                    target = 0
+                if cur_filter != target:
+                    cc.filter = target
+            else:
+                if cur_filter != orig_filter:
+                    cc.filter = orig_filter
+                st['orig_filters'].pop(key, None)
+            return
+        except Exception:
+            pass
+
+    # Legacy fallback for custom collision_mask / enable_collision wrappers
+    orig = st['orig_col']
     for attr in ('collision_mask', 'mask', 'filter_mask'):
         try:
             if hasattr(cc, attr):
@@ -97,7 +282,6 @@ def _pb_move_apply_wall(player, enabled):
                 if isinstance(cur, int):
                     if attr not in orig:
                         orig[attr] = cur
-                    # Keep ground bit (1) so player does not fall through terrain while clearing wall bits.
                     target = (orig[attr] & 1) if enabled else orig[attr]
                     if cur != target:
                         setattr(cc, attr, target)
@@ -127,6 +311,8 @@ def _pb_move_tick():
         _PB_MOVE_STATE['wall_walk'] = wall
         player = BigWorld.player()
         if player is None:
+            if not (spd > 1.01) and _PB_MOVE_STATE.get('speed_rate_applied'):
+                _pb_move_apply_speed(None, 1.0)
             return
         _pb_move_apply_speed(player, spd)
         _pb_move_apply_wall(player, wall)
@@ -143,7 +329,18 @@ def _pb_move_install():
                 Timer.delTimer(old_id)
             except Exception:
                 pass
-        _PB_MOVE_STATE['timer_id'] = Timer.addRepeatTimer(0.1, _pb_move_tick)
+        _PB_MOVE_STATE['timer_id'] = Timer.addRepeatTimer(0.05, _pb_move_tick)
+        return
+    except Exception:
+        pass
+    try:
+        def _bw_loop():
+            _pb_move_tick()
+            try:
+                BigWorld.callback(0.05, _bw_loop)
+            except Exception:
+                pass
+        BigWorld.callback(0.05, _bw_loop)
     except Exception:
         pass
 

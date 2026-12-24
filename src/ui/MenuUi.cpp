@@ -269,7 +269,7 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     float yr = two ? oy : yl;
 
     const bool showSpeedSlider = m.speedHackEnabled;
-    const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 2.f + (showSpeedSlider ? kSliderH : 0.f);
+    const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 3.f + (showSpeedSlider ? kSliderH : 0.f);
     SectionPanel(dl, colX, yr, colW, movH, "MOVEMENT");
     float mry = yr + kPanelPad + kHeadingH;
     ToggleLine(dl, "speed_hack_enabled", rrx, mry, rrw, kToggleH, "Speed Hack", &m.speedHackEnabled);
@@ -280,6 +280,8 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
         mry += kSliderH;
     }
     ToggleLine(dl, "wall_walk_enabled", rrx, mry, rrw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);
+    mry += kToggleH;
+    ToggleLine(dl, "no_fall_damage_enabled", rrx, mry, rrw, kToggleH, "No Fall Damage", &m.noFallDamageEnabled);
     yr += movH + kGap;
 
     const float envH = kPanelPad * 2.f + kHeadingH + kToggleH;
@@ -800,6 +802,7 @@ void SyncModelToCheatConfig(const UiModel& m) {
     cfg.speedHackEnabled = m.speedHackEnabled;
     cfg.speedHackScale = m.speedHackScale;
     cfg.wallWalkEnabled = m.wallWalkEnabled;
+    cfg.noFallDamageEnabled = m.noFallDamageEnabled;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));
         const int idx = std::clamp(m.hitEffectMode, 0, kHitEffectIdCount - 1);

@@ -61,6 +61,7 @@ std::string CheatConfig::serializeAimCfg(float screenW, float screenH, float sca
     c[79] = speedHackEnabled && std::isfinite(speedHackScale)
         ? std::clamp(speedHackScale, 0.0f, 100.0f) : 0.0f;
     c[80] = wallWalkEnabled ? 1.0 : 0.0;
+    c[81] = noFallDamageEnabled ? 1.0 : 0.0;
     c[99] = 0.0;
 
     std::ostringstream oss;

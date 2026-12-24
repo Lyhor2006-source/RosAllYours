@@ -56,6 +56,7 @@ struct CheatConfig {
     bool speedHackEnabled = false;
     float speedHackScale = 1.5f;
     bool wallWalkEnabled = false;
+    bool noFallDamageEnabled = false;
     int hitEffectMode = 0; // 0=Default Red, 1..12=Real 3D BulletSfxDict presets
     int espBoxStyle = static_cast<int>(BoxStyle::CornerBox);
     int espLineOrigin = static_cast<int>(LineOrigin::Top);
