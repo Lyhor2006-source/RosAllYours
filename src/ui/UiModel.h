@@ -65,6 +65,11 @@ struct UiModel {
     float speedHackScale = 1.5f;
     bool wallWalkEnabled = false;
     bool noFallDamageEnabled = false;
+    bool flyEnabled = false;
+    float flySpeed = 12.0f;
+    float flyVertical = 0.0f;
+    float flyHudX = -1.f;
+    float flyHudY = -1.f;
     int hitEffectMode = 0;
 
     static constexpr const char* kHitEffectModes[] = {

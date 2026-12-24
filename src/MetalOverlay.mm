@@ -79,6 +79,8 @@ void SaveUiPreferences(const UiModel& m) {
             @"espSpectatorCount": @(m.espSpectatorCount),
             @"spectatorX": @(m.spectatorX),
             @"spectatorY": @(m.spectatorY),
+            @"flyHudX": @(m.flyHudX),
+            @"flyHudY": @(m.flyHudY),
             @"espXRay": @(m.espXRay),
             @"espBoxStyle": @(m.espBoxStyle),
             @"espLineOrigin": @(m.espLineOrigin),
@@ -147,6 +149,8 @@ bool LoadUiPreferences(UiModel& m) {
         readBool(@"espSpectatorCount", m.espSpectatorCount);
         readFloat(@"spectatorX", m.spectatorX);
         readFloat(@"spectatorY", m.spectatorY);
+        readFloat(@"flyHudX", m.flyHudX);
+        readFloat(@"flyHudY", m.flyHudY);
         readBool(@"espXRay", m.espXRay);
         readInt(@"espBoxStyle", m.espBoxStyle);
         readInt(@"espLineOrigin", m.espLineOrigin);
@@ -323,6 +327,16 @@ static void InstallTouchHook(void) {
     UILabel* _spectatorLabel;
     CGSize _spectatorLabelSize;
     int _displayedSpectatorCount;
+    UIView* _flyHudView;
+    UIView* _flyUpBtn;
+    UIView* _flyDownBtn;
+    UIView* _flyStatusDot;
+    CGRect _flyHudRect;
+    CGRect _flyUpRect;
+    CGRect _flyDownRect;
+    BOOL _draggingFlyHud;
+    CGPoint _flyHudDragOrigin;
+    int _flyHoldDir; // -1=down, 0=hover, +1=up
     CGPoint _touchStart;
     CGPoint _touchLast;
     NSTimeInterval _touchLastTime;
@@ -378,6 +392,10 @@ static void InstallTouchHook(void) {
 - (void)resetInput {
     _activeTouch = nil;
     _draggingSpectator = NO;
+    _draggingFlyHud = NO;
+    if (_flyHoldDir != 0) {
+        [self setFlyHoldDirection:0];
+    }
     _scrolling = NO;
     _velocity = 0.f;
     _pendingScroll = 0.f;
@@ -389,9 +407,42 @@ static void InstallTouchHook(void) {
 
 #pragma mark - Touch Passthrough & Smooth Scrolling
 
+- (void)setFlyHoldDirection:(int)dir {
+    _flyHoldDir = dir;
+    const float v = (dir > 0) ? 1.0f : (dir < 0 ? -1.0f : 0.0f);
+    gPoseidonModel.flyVertical = v;
+    Poseidon::GetConfig().flyVertical = gPoseidonModel.flyEnabled ? v : 0.0f;
+
+    UIColor* restBg = [UIColor colorWithWhite:1.0 alpha:0.08];
+    UIColor* restBorder = [UIColor colorWithWhite:1.0 alpha:0.14];
+    UIColor* activeBg = [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:0.92];
+    UIColor* activeBorder = [UIColor colorWithRed:0.84 green:0.65 blue:1.0 alpha:0.95];
+
+    if (_flyUpBtn) {
+        const BOOL upOn = (dir > 0);
+        _flyUpBtn.backgroundColor = upOn ? activeBg : restBg;
+        _flyUpBtn.layer.borderColor = (upOn ? activeBorder : restBorder).CGColor;
+        _flyUpBtn.layer.shadowOpacity = upOn ? 0.65f : 0.0f;
+        _flyUpBtn.transform = upOn ? CGAffineTransformMakeScale(0.92, 0.92) : CGAffineTransformIdentity;
+    }
+    if (_flyDownBtn) {
+        const BOOL downOn = (dir < 0);
+        _flyDownBtn.backgroundColor = downOn ? activeBg : restBg;
+        _flyDownBtn.layer.borderColor = (downOn ? activeBorder : restBorder).CGColor;
+        _flyDownBtn.layer.shadowOpacity = downOn ? 0.65f : 0.0f;
+        _flyDownBtn.transform = downOn ? CGAffineTransformMakeScale(0.92, 0.92) : CGAffineTransformIdentity;
+    }
+    if (_flyStatusDot) {
+        _flyStatusDot.backgroundColor = (dir != 0)
+            ? [UIColor colorWithRed:0.75 green:0.46 blue:1.0 alpha:1.0]
+            : [UIColor colorWithWhite:1.0 alpha:0.32];
+    }
+}
+
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     const bool onCounter = gPoseidonModel.espSpectatorCount && CGRectContainsPoint(_spectatorRect, point);
-    return (gPoseidonModel.menuOpen || onCounter) ? self : nil;
+    const bool onFly = gPoseidonModel.flyEnabled && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    return (gPoseidonModel.menuOpen || onCounter || onFly) ? self : nil;
 }
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
@@ -399,6 +450,25 @@ static void InstallTouchHook(void) {
     UITouch* t = touches.anyObject;
     if (!t) return;
     CGPoint point = [t locationInView:self];
+    const BOOL onFly = gPoseidonModel.flyEnabled && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    if (onFly) {
+        _activeTouch = t;
+        _touchStart = point;
+        _touchLast = point;
+        _touchLastTime = t.timestamp;
+        if (CGRectContainsPoint(_flyUpRect, point)) {
+            _draggingFlyHud = NO;
+            [self setFlyHoldDirection:1];
+        } else if (CGRectContainsPoint(_flyDownRect, point)) {
+            _draggingFlyHud = NO;
+            [self setFlyHoldDirection:-1];
+        } else {
+            _draggingFlyHud = YES;
+            _flyHudDragOrigin = _flyHudRect.origin;
+            [self setFlyHoldDirection:0];
+        }
+        return;
+    }
     _draggingSpectator = gPoseidonModel.espSpectatorCount && CGRectContainsPoint(_spectatorRect, point);
     if (!_draggingSpectator && !gPoseidonModel.menuOpen) return;
     _activeTouch = t;
@@ -423,6 +493,19 @@ static void InstallTouchHook(void) {
     CGPoint pt = [_activeTouch locationInView:self];
     const float dx = (float)(pt.x - _touchStart.x);
     const float dy = (float)(pt.y - _touchStart.y);
+    if (_draggingFlyHud) {
+        gPoseidonModel.flyHudX = (float)(_flyHudDragOrigin.x + dx);
+        gPoseidonModel.flyHudY = (float)(_flyHudDragOrigin.y + dy);
+        return;
+    }
+    if (_flyHoldDir != 0) {
+        if (CGRectContainsPoint(_flyUpRect, pt)) {
+            if (_flyHoldDir != 1) [self setFlyHoldDirection:1];
+        } else if (CGRectContainsPoint(_flyDownRect, pt)) {
+            if (_flyHoldDir != -1) [self setFlyHoldDirection:-1];
+        }
+        return;
+    }
     if (_draggingSpectator) {
         gPoseidonModel.spectatorX = (float)(_spectatorDragOrigin.x + dx);
         gPoseidonModel.spectatorY = (float)(_spectatorDragOrigin.y + dy);
@@ -455,6 +538,14 @@ static void InstallTouchHook(void) {
 
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
     if (!_imguiReady || !_activeTouch || ![touches containsObject:_activeTouch]) return;
+    if (_draggingFlyHud || _flyHoldDir != 0) {
+        const BOOL wasDragging = _draggingFlyHud;
+        _activeTouch = nil;
+        _draggingFlyHud = NO;
+        [self setFlyHoldDirection:0];
+        if (wasDragging) ui::SaveUiPreferences(gPoseidonModel);
+        return;
+    }
     if (_draggingSpectator) {
         _activeTouch = nil;
         _draggingSpectator = NO;
@@ -547,6 +638,120 @@ static void InstallTouchHook(void) {
     if (_spectatorLabel.hidden) _spectatorLabel.hidden = NO;
 }
 
+- (void)updateFlyHud:(BOOL)visible {
+    if (!visible) {
+        if (_flyHudView && !_flyHudView.hidden) _flyHudView.hidden = YES;
+        _flyHudRect = CGRectNull;
+        _flyUpRect = CGRectNull;
+        _flyDownRect = CGRectNull;
+        if (_flyHoldDir != 0 || gPoseidonModel.flyVertical != 0.0f) {
+            [self setFlyHoldDirection:0];
+        }
+        return;
+    }
+
+    const CGFloat hudW = 56.f;
+    const CGFloat hudH = 148.f;
+    const CGFloat btnD = 42.f;
+    const CGFloat btnX = (hudW - btnD) * 0.5f;
+    const CGFloat upY = 30.f;
+    const CGFloat dotY = 81.f;
+    const CGFloat downY = 94.f;
+
+    if (!_flyHudView) {
+        _flyHudView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, hudW, hudH)];
+        _flyHudView.userInteractionEnabled = NO;
+        _flyHudView.backgroundColor = [UIColor colorWithRed:0.055 green:0.059 blue:0.078 alpha:0.86];
+        _flyHudView.layer.cornerRadius = hudW * 0.5f;
+        _flyHudView.layer.borderWidth = 1.0f;
+        _flyHudView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.15].CGColor;
+        _flyHudView.layer.shadowColor = [UIColor blackColor].CGColor;
+        _flyHudView.layer.shadowOpacity = 0.48f;
+        _flyHudView.layer.shadowRadius = 10.f;
+        _flyHudView.layer.shadowOffset = CGSizeMake(0, 4);
+
+        UIView* grip = [[UIView alloc] initWithFrame:CGRectMake((hudW - 20.f) * 0.5f, 9.f, 20.f, 2.5f)];
+        grip.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.26];
+        grip.layer.cornerRadius = 1.25f;
+        [_flyHudView addSubview:grip];
+
+        UILabel* tag = [[UILabel alloc] initWithFrame:CGRectMake(0.f, 14.f, hudW, 12.f)];
+        tag.text = @"FLY";
+        tag.textAlignment = NSTextAlignmentCenter;
+        tag.font = [UIFont monospacedSystemFontOfSize:8.5f weight:UIFontWeightSemibold];
+        tag.textColor = [UIColor colorWithWhite:0.88 alpha:0.60];
+        [_flyHudView addSubview:tag];
+
+        auto makeCircleBtn = ^(CGRect frame, NSString* symbolName, NSString* fallbackText) {
+            UIView* btn = [[UIView alloc] initWithFrame:frame];
+            btn.userInteractionEnabled = NO;
+            btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+            btn.layer.cornerRadius = btnD * 0.5f;
+            btn.layer.borderWidth = 1.0f;
+            btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
+            btn.layer.shadowColor = [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:1.0].CGColor;
+            btn.layer.shadowOpacity = 0.0f;
+            btn.layer.shadowRadius = 8.f;
+            btn.layer.shadowOffset = CGSizeZero;
+
+            BOOL addedIcon = NO;
+            if (@available(iOS 13.0, *)) {
+                UIImageSymbolConfiguration* symCfg =
+                    [UIImageSymbolConfiguration configurationWithPointSize:17.f weight:UIImageSymbolWeightBold];
+                UIImage* img = [[UIImage systemImageNamed:symbolName withConfiguration:symCfg]
+                    imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+                if (img) {
+                    UIImageView* iv = [[UIImageView alloc] initWithImage:img];
+                    iv.contentMode = UIViewContentModeCenter;
+                    iv.frame = btn.bounds;
+                    [btn addSubview:iv];
+                    addedIcon = YES;
+                }
+            }
+            if (!addedIcon) {
+                UILabel* lbl = [[UILabel alloc] initWithFrame:btn.bounds];
+                lbl.text = fallbackText;
+                lbl.textAlignment = NSTextAlignmentCenter;
+                lbl.font = [UIFont systemFontOfSize:16.f weight:UIFontWeightBold];
+                lbl.textColor = [UIColor whiteColor];
+                [btn addSubview:lbl];
+            }
+            return btn;
+        };
+
+        _flyUpBtn = makeCircleBtn(CGRectMake(btnX, upY, btnD, btnD), @"chevron.up", @"▲");
+        [_flyHudView addSubview:_flyUpBtn];
+
+        _flyStatusDot = [[UIView alloc] initWithFrame:CGRectMake((hudW - 5.f) * 0.5f, dotY, 5.f, 5.f)];
+        _flyStatusDot.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.32];
+        _flyStatusDot.layer.cornerRadius = 2.5f;
+        [_flyHudView addSubview:_flyStatusDot];
+
+        _flyDownBtn = makeCircleBtn(CGRectMake(btnX, downY, btnD, btnD), @"chevron.down", @"▼");
+        [_flyHudView addSubview:_flyDownBtn];
+
+        [self addSubview:_flyHudView];
+    }
+
+    auto& model = gPoseidonModel;
+    const UIEdgeInsets sa = self.safeAreaInsets;
+    const CGFloat w = self.bounds.size.width;
+    const CGFloat h = self.bounds.size.height;
+    const CGFloat maxX = std::max(sa.left, w - sa.right - hudW);
+    const CGFloat maxY = std::max(sa.top, h - sa.bottom - hudH);
+    const CGFloat x = (std::isfinite(model.flyHudX) && (model.flyHudX != -1.f || _draggingFlyHud))
+        ? model.flyHudX : (w - sa.right - hudW - 14.f);
+    const CGFloat y = (std::isfinite(model.flyHudY) && (model.flyHudY != -1.f || _draggingFlyHud))
+        ? model.flyHudY : (h - hudH) * 0.5f;
+    model.flyHudX = (float)std::clamp(x, sa.left, maxX);
+    model.flyHudY = (float)std::clamp(y, sa.top, maxY);
+    _flyHudRect = CGRectMake(model.flyHudX, model.flyHudY, hudW, hudH);
+    _flyUpRect = CGRectMake(model.flyHudX + btnX - 4.f, model.flyHudY + upY - 4.f, btnD + 8.f, btnD + 8.f);
+    _flyDownRect = CGRectMake(model.flyHudX + btnX - 4.f, model.flyHudY + downY - 4.f, btnD + 8.f, btnD + 8.f);
+    if (!CGRectEqualToRect(_flyHudView.frame, _flyHudRect)) _flyHudView.frame = _flyHudRect;
+    if (_flyHudView.hidden) _flyHudView.hidden = NO;
+}
+
 - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
 
 - (void)drawInMTKView:(MTKView*)view {
@@ -611,6 +816,8 @@ static void InstallTouchHook(void) {
         const bool wantCounter = authorized && gPoseidonModel.espSpectatorCount &&
                                  (specCount > 0 || gPoseidonModel.menuOpen);
         [self updateSpectatorCounter:wantCounter count:specCount];
+        const bool wantFlyHud = authorized && gPoseidonModel.flyEnabled;
+        [self updateFlyHud:wantFlyHud];
         const bool wantOverlayDraw = gPoseidonModel.menuOpen || (authorized && (hasDrawableEsp || hasLoot || wantFov));
         if (!wantOverlayDraw && _clearedIdle) {
             return;

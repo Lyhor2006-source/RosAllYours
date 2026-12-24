@@ -1,0 +1,46 @@
+# All-Yours movement correction (1.2026.1219.1)
+
+Target: NeoX, iOS arm64. Source correction in MovementScript.inc; no new native binary patches or offsets are applied at runtime.
+
+## Static evidence
+
+Inspected with Python 3 and Capstone 5.0.7 on Windows. Addresses below are file offsets in Payload/client.app/client (preferred image base 0x100000000).
+
+Original IPA member SHA-256: f7f0ffc32c3aa104a5431bf32ea5ef00bfb9b5f391e89c1a9424c66f01be865e.
+Workspace extracted/patched client SHA-256: b3d0d766c7d7224fb1b2a297af67643d4bc2298fa96e410272e91797fcc9e002.
+The ranges cited below match byte for byte between these two files.
+
+- At 0x384A840..0x384A9B0, embedded Chinese documentation describes set_global_speed_rate/get_global_speed_rate as global animation/effect playback speed. This is not evidence of player movement scaling.
+- Character method table at 0x3839500 references setWalkDirection binding 0xDB4294, which passes implementation 0xDAFF0C to its dispatcher. The implementation loads 0x42700000 (60.0f), multiplies each input component, and stores at Character + 0xFC.
+- getWalkDirection at 0xDB44B8 reads that stored vector through 0xDBD684; the latter directly loads three floats. Conversion helper 0xDBD148 copies three floats. Getter and setter are not symmetric.
+- Character getset table at 0x3839120..0x38394B8 includes writable position, filter, group, verticalVelocity. groundGroup is read-only. Character's listed methods do not include setGravity/getGravity.
+- position setter 0xDB6610..0xDB66EC copies the supplied position, updates internal state, and calls 0xDB06B0. Actual gameplay/server acceptance remains unverified.
+
+To reproduce: read the original member using Python zipfile.ZipFile.read, hash with hashlib.sha256, and disassemble the code ranges with capstone.Cs(CS_ARCH_ARM64, CS_MODE_ARM). Use preferred VA = file offset + 0x100000000 for these ranges. The UTF-8 C strings and pointer tables can be inspected directly in the same member. No REA decompilation was performed; its MCP registration was unavailable in this session.
+
+## Implementation and limits
+
+Speed adds horizontal velocity * elapsed time * (scale - 1) through Character.position, leaving the existing movement input unchanged. Wall traversal instead integrates horizontal velocity from a retained position and holds its activation altitude, including over water. It does not climb slopes automatically. Controller lookup follows only the local player's reachable attributes, including slots/native descriptors. Removal of the player, controller replacement, disabled or missing/stale config restores collision settings. Elapsed time is capped after suspension.
+
+A running game's input may differ from these native interfaces, swimming may change or zero the movement vector, and authoritative updates may correct position. These require device verification; host mocks cannot establish wall/water traversal or server acceptance. movement-state.json reports controller selection, successful position assignments and exceptions, not proven traversal.
+
+## Checks and build
+
+From the repository root:
+
+```sh
+python -m unittest discover -s tests -p test_movement.py -v
+python -m unittest discover -s tests -p test_no_fall_damage.py -v
+```
+
+Observed: 11 movement regressions pass, including native raw-string compilation with g++; 3 existing No Fall Damage regressions pass, including native config serialization. No Fall Damage behavior was not changed by this correction. Tests use mocked engine objects.
+
+The movement include compiles directly into PythonBridge.mm, so it requires a new dylib. The macOS build workflow pins ImGui v1.90.9 and builds iOS arm64 with Xcode. Windows lacks the Apple SDK; no new dylib or IPA was produced here. Existing dylib/IPA output files still contain the previous code.
+
+On macOS, use the existing .github/workflows/build.yml configure/build sequence. After obtaining the rebuilt dylib, place it in ../dylib/0xposeidon.dylib and run:
+
+```sh
+python ../scripts/build_patched_ipa.py
+```
+
+Device check: enable each feature separately while moving, then together; test a wall and water boundary, disable and respawn. Inspect Caches/0xposeidon/movement-state.json and verify actual displacement/held altitude. Test No Fall Damage separately with wall traversal disabled and compare health before/after a fall.

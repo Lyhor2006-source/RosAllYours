@@ -269,19 +269,29 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     float yr = two ? oy : yl;
 
     const bool showSpeedSlider = m.speedHackEnabled;
-    const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 3.f + (showSpeedSlider ? kSliderH : 0.f);
+    const bool showFlySlider = m.flyEnabled;
+    const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 4.f +
+                       (showSpeedSlider ? kSliderH : 0.f) +
+                       (showFlySlider ? kSliderH : 0.f);
     SectionPanel(dl, colX, yr, colW, movH, "MOVEMENT");
     float mry = yr + kPanelPad + kHeadingH;
     ToggleLine(dl, "speed_hack_enabled", rrx, mry, rrw, kToggleH, "Speed Hack", &m.speedHackEnabled);
     mry += kToggleH;
     if (showSpeedSlider) {
-        std::snprintf(v, sizeof v, "%.0f", m.speedHackScale);
-        SliderLine(dl, "speed_hack_scale", rrx, mry, rrw, kSliderH, "Speed", v, &m.speedHackScale, 0.0f, 100.0f, 1.0f);
+        std::snprintf(v, sizeof v, "%.1fx", m.speedHackScale);
+        SliderLine(dl, "speed_hack_scale", rrx, mry, rrw, kSliderH, "Speed", v, &m.speedHackScale, 1.0f, 100.0f, 0.5f);
         mry += kSliderH;
     }
     ToggleLine(dl, "wall_walk_enabled", rrx, mry, rrw, kToggleH, "Wall Hack", &m.wallWalkEnabled);
     mry += kToggleH;
     ToggleLine(dl, "no_fall_damage_enabled", rrx, mry, rrw, kToggleH, "No Fall Damage", &m.noFallDamageEnabled);
+    mry += kToggleH;
+    ToggleLine(dl, "fly_enabled", rrx, mry, rrw, kToggleH, "Fly", &m.flyEnabled);
+    mry += kToggleH;
+    if (showFlySlider) {
+        std::snprintf(v, sizeof v, "%.0f", m.flySpeed);
+        SliderLine(dl, "fly_speed", rrx, mry, rrw, kSliderH, "Fly Speed", v, &m.flySpeed, 1.0f, 100.0f, 1.0f);
+    }
     yr += movH + kGap;
 
     const float envH = kPanelPad * 2.f + kHeadingH + kToggleH;
@@ -803,6 +813,9 @@ void SyncModelToCheatConfig(const UiModel& m) {
     cfg.speedHackScale = m.speedHackScale;
     cfg.wallWalkEnabled = m.wallWalkEnabled;
     cfg.noFallDamageEnabled = m.noFallDamageEnabled;
+    cfg.flyEnabled = m.flyEnabled;
+    cfg.flySpeed = m.flySpeed;
+    cfg.flyVertical = m.flyEnabled ? m.flyVertical : 0.0f;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));
         const int idx = std::clamp(m.hitEffectMode, 0, kHitEffectIdCount - 1);

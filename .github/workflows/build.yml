@@ -21,6 +21,9 @@ jobs:
       - name: Check v155 bomb freeze behavior
         run: python3 -m unittest discover -s tests -p test_bomb_freeze.py -v
 
+      - name: Check All-Yours movement regressions
+        run: python3 -m unittest discover -s tests -p test_movement.py -v
+
       - name: Validate 0xposeidon Python payload & generate stub
         run: |
           python3 -m py_compile python/0xposeidon_allyours.py

@@ -326,6 +326,12 @@ bool PythonBridge::BootstrapSupportScript() {
     plaintext.append("\n");
     plaintext.append(kNoFallDamageScript);
 
+    static const char kFlyScript[] =
+#include "FlyScript.inc"
+    ;
+    plaintext.append("\n");
+    plaintext.append(kFlyScript);
+
     std::string escaped;
     escaped.reserve(plaintext.size() + 256);
     for (unsigned char c : plaintext) {
@@ -404,6 +410,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         bool speedHackEnabled;
         bool wallWalkEnabled;
         bool noFallDamageEnabled;
+        bool flyEnabled;
         int hitEffectMode;
         bool gunScaleEnabled;
         bool lootEsp;
@@ -412,6 +419,8 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         float enemyModelScale, playerModelScale;
         float gunScale;
         float speedHackScale;
+        float flySpeed;
+        float flyVertical;
         float espRange;
         float screenW, screenH, scaleX, scaleY;
         bool operator==(const CfgSig& o) const { return std::memcmp(this, &o, sizeof(CfgSig)) == 0; }
@@ -452,6 +461,9 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
     sig.speedHackScale = cfg.speedHackScale;
     sig.wallWalkEnabled = cfg.wallWalkEnabled;
     sig.noFallDamageEnabled = cfg.noFallDamageEnabled;
+    sig.flyEnabled = cfg.flyEnabled;
+    sig.flySpeed = cfg.flySpeed;
+    sig.flyVertical = cfg.flyVertical;
     sig.hitEffectMode = cfg.hitEffectMode;
     sig.gunScaleEnabled = cfg.gunScaleEnabled;
     sig.gunScale = cfg.gunScale;
