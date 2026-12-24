@@ -1,0 +1,89 @@
+name: Build iOS UI Dylib (0xposeidon - ROS All-Yours)
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-dylib:
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check Silent Aim runtime regressions
+        run: python3 -m unittest discover -s tests -p test_silent_runtime.py -v
+
+      - name: Check v155 bomb freeze behavior
+        run: python3 -m unittest discover -s tests -p test_bomb_freeze.py -v
+
+      - name: Check payload build key
+        env:
+          RYOMENX_PAYLOAD_KEY: ${{ secrets.RYOMENX_PAYLOAD_KEY }}
+        run: |
+          if [[ ! "$RYOMENX_PAYLOAD_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "::error::Set repository secret RYOMENX_PAYLOAD_KEY to the 64-character hex payload key."
+            exit 1
+          fi
+
+      - name: Encrypt 0xposeidon Python payload (AES-256-CTR + HMAC-SHA256)
+        env:
+          RYOMENX_PAYLOAD_KEY: ${{ secrets.RYOMENX_PAYLOAD_KEY }}
+        run: |
+          python3 -m py_compile python/0xposeidon_allyours.py
+          python3 -m venv .build-venv
+          .build-venv/bin/pip install --only-binary=:all: cryptography || .build-venv/bin/pip install cryptography
+          .build-venv/bin/python tools/embed_payload.py
+
+      - name: Select Xcode & iOS SDK
+        run: |
+          if [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          fi
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "SDK_PATH=${SDK_PATH}" >> "$GITHUB_ENV"
+          echo "iOS SDK: ${SDK_PATH}"
+          cmake --version
+          ninja --version
+
+      - name: Fetch Dear ImGui v1.90.9
+        run: |
+          git clone --depth 1 --branch v1.90.9 https://github.com/ocornut/imgui.git third_party/imgui
+
+      - name: Check X-Ray recording behavior
+        run: python3 -m unittest discover -s tests -p test_xray_capture.py -v
+
+      - name: Configure CMake (iOS arm64)
+        run: |
+          cmake -S . -B build \
+            -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT="${SDK_PATH}" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 \
+            -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIMGUI_DIR="${PWD}/third_party/imgui"
+
+      - name: Build 0xposeidon.dylib
+        run: |
+          cmake --build build --config Release -j
+          strip -x build/0xposeidon.dylib
+          codesign -f -s - build/0xposeidon.dylib || true
+
+      - name: Verify Mach-O Dylib Output
+        run: |
+          ls -lh build/0xposeidon.dylib
+          file build/0xposeidon.dylib
+          otool -L build/0xposeidon.dylib
+
+      - name: Upload 0xposeidon.dylib Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 0xposeidon.dylib
+          path: build/0xposeidon.dylib
+          if-no-files-found: error

@@ -1,0 +1,8 @@
+{
+  "schema": 3,
+  "brand": "0xposeidon",
+  "mode": "0xposeidon-allyours-v1",
+  "files": {
+    "0xposeidon_allyours.py": "embedded"
+  }
+}

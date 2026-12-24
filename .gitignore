@@ -1,0 +1,8 @@
+build/
+.build-venv/
+third_party/imgui/
+**/__pycache__/
+*.pyc
+.DS_Store
+*.dylib
+*.ipa
