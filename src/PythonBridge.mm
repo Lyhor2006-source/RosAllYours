@@ -268,8 +268,36 @@ bool PythonBridge::BootstrapSupportScript() {
         return false;
     }
 
-    std::string script = "_POSEIDON_DIR = '" + workDir_ + "'\n" + plaintext;
+    const std::string errPath = workDir_ + "/.py_err.txt";
+    std::remove(errPath.c_str());
+
+    std::string escaped;
+    escaped.reserve(plaintext.size() + 256);
+    for (unsigned char c : plaintext) {
+        if (c == '\\') escaped += "\\\\";
+        else if (c == '\'') escaped += "\\'";
+        else if (c == '\n') escaped += "\\n";
+        else if (c == '\r') escaped += "\\r";
+        else escaped.push_back(static_cast<char>(c));
+    }
     zeroMem(&plaintext[0], plaintext.size());
+
+    std::string script =
+        "_POSEIDON_DIR = '" + workDir_ + "'\n"
+        "try:\n"
+        "    exec(compile('" + escaped + "', '<poseidon>', 'exec'), globals(), globals())\n"
+        "except BaseException as _pe:\n"
+        "    try:\n"
+        "        import traceback as _tb\n"
+        "        _msg = _tb.format_exc()\n"
+        "    except BaseException:\n"
+        "        _msg = repr(_pe)\n"
+        "    try:\n"
+        "        open('" + errPath + "', 'wb').write(_msg.encode('utf-8', 'replace') if not isinstance(_msg, str) else _msg)\n"
+        "    except BaseException:\n"
+        "        pass\n"
+        "    raise\n";
+    zeroMem(&escaped[0], escaped.size());
 
     __block bool ok = false;
     __block std::string err;
@@ -282,6 +310,16 @@ bool PythonBridge::BootstrapSupportScript() {
         });
     }
     zeroMem(&script[0], script.size());
+    if (!ok) {
+        if (std::FILE* ef = std::fopen(errPath.c_str(), "rb")) {
+            char buf[512] = {};
+            const size_t n = std::fread(buf, 1, sizeof(buf) - 1, ef);
+            std::fclose(ef);
+            if (n > 0) {
+                err.assign(buf, n);
+            }
+        }
+    }
     if (ok) {
         KeyAuth::ClearPayloadBlob();
     }
