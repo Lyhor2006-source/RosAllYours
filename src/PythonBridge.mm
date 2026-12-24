@@ -326,6 +326,7 @@ bool PythonBridge::BootstrapSupportScript() {
     zeroMem(&plaintext[0], plaintext.size());
 
     std::string script =
+        "import sys, os\n"
         "_POSEIDON_DIR = '" + workDir_ + "'\n"
         "try:\n"
         "    exec(compile('" + escaped + "', '<poseidon>', 'exec'), globals(), globals())\n"
