@@ -214,16 +214,21 @@ float SectionDisplay(ImDrawList* dl, UiModel& m, float x, float y, float w) {
     return y + h;
 }
 
-float DrawMemoryPage(ImDrawList* dl, UiModel& m, float x, float y, float w) {
+float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
+    const bool two = cw >= kTwoColumnFrom;
+    const float colW = two ? (cw - kGap) * 0.5f : cw;
+    const float xr = ox + colW + kGap;
+
+    // Left column: MODEL SCALE
     const bool showEnemySize = m.enemyModelScaleEnabled;
     const bool showPlayerSize = m.playerModelScaleEnabled;
     const bool showGunSize = m.gunScaleEnabled;
     const float h = kPanelPad * 2.f + kHeadingH + 3.f * kToggleH +
                     (showEnemySize ? kSliderH : 0.f) + (showPlayerSize ? kSliderH : 0.f) +
                     (showGunSize ? kSliderH : 0.f);
-    SectionPanel(dl, x, y, w, h, "MODEL SCALE");
-    const float rx = x + kPanelPad, rw = w - kPanelPad * 2.f;
-    float ry = y + kPanelPad + kHeadingH;
+    SectionPanel(dl, ox, oy, colW, h, "MODEL SCALE");
+    const float rx = ox + kPanelPad, rw = colW - kPanelPad * 2.f;
+    float ry = oy + kPanelPad + kHeadingH;
     char v[24];
     if (!std::isfinite(m.enemyModelScale)) m.enemyModelScale = 1.f;
     if (!std::isfinite(m.playerModelScale)) m.playerModelScale = 1.f;
@@ -256,26 +261,33 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float x, float y, float w) {
         SliderLine(dl, "gun_scale", rx, ry, rw, kSliderH, "Gun Size", v, &m.gunScale, minScale, maxScale, 0.05f);
     }
     m.freezeThrownBombs = false;
-    const float envY = y + h + kGap;
-    const float envH = kPanelPad * 2.f + kHeadingH + kToggleH;
-    SectionPanel(dl, x, envY, w, envH, "ENVIRONMENT");
-    ToggleLine(dl, "no_grass", rx, envY + kPanelPad + kHeadingH,
-               rw, kToggleH, "No Grass", &m.noGrass);
+    const float yl = oy + h + kGap;
 
-    const float movY = envY + envH + kGap;
+    // Right column: MOVEMENT + ENVIRONMENT
+    const float colX = two ? xr : ox;
+    const float rrx = colX + kPanelPad, rrw = colW - kPanelPad * 2.f;
+    float yr = two ? oy : yl;
+
     const bool showSpeedSlider = m.speedHackEnabled;
     const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 2.f + (showSpeedSlider ? kSliderH : 0.f);
-    SectionPanel(dl, x, movY, w, movH, "MOVEMENT");
-    float mry = movY + kPanelPad + kHeadingH;
-    ToggleLine(dl, "speed_hack_enabled", rx, mry, rw, kToggleH, "Speed Hack", &m.speedHackEnabled);
+    SectionPanel(dl, colX, yr, colW, movH, "MOVEMENT");
+    float mry = yr + kPanelPad + kHeadingH;
+    ToggleLine(dl, "speed_hack_enabled", rrx, mry, rrw, kToggleH, "Speed Hack", &m.speedHackEnabled);
     mry += kToggleH;
     if (showSpeedSlider) {
         std::snprintf(v, sizeof v, "%.0f", m.speedHackScale);
-        SliderLine(dl, "speed_hack_scale", rx, mry, rw, kSliderH, "Speed", v, &m.speedHackScale, 0.0f, 100.0f, 1.0f);
+        SliderLine(dl, "speed_hack_scale", rrx, mry, rrw, kSliderH, "Speed", v, &m.speedHackScale, 0.0f, 100.0f, 1.0f);
         mry += kSliderH;
     }
-    ToggleLine(dl, "wall_walk_enabled", rx, mry, rw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);
-    return movY + movH;
+    ToggleLine(dl, "wall_walk_enabled", rrx, mry, rrw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);
+    yr += movH + kGap;
+
+    const float envH = kPanelPad * 2.f + kHeadingH + kToggleH;
+    SectionPanel(dl, colX, yr, colW, envH, "ENVIRONMENT");
+    ToggleLine(dl, "no_grass", rrx, yr + kPanelPad + kHeadingH, rrw, kToggleH, "No Grass", &m.noGrass);
+    yr += envH + kGap;
+
+    return std::max(yl, yr);
 }
 
 float DrawEspPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
