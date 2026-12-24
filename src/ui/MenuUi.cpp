@@ -279,7 +279,7 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
         SliderLine(dl, "speed_hack_scale", rrx, mry, rrw, kSliderH, "Speed", v, &m.speedHackScale, 0.0f, 100.0f, 1.0f);
         mry += kSliderH;
     }
-    ToggleLine(dl, "wall_walk_enabled", rrx, mry, rrw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);
+    ToggleLine(dl, "wall_walk_enabled", rrx, mry, rrw, kToggleH, "Wall Hack", &m.wallWalkEnabled);
     mry += kToggleH;
     ToggleLine(dl, "no_fall_damage_enabled", rrx, mry, rrw, kToggleH, "No Fall Damage", &m.noFallDamageEnabled);
     yr += movH + kGap;

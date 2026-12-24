@@ -28,13 +28,21 @@ class FakeVec3:
 
 
 class Character:
-    """Mimics the C extension Character type from client arm64 (filter, group, groundGroup, setWalkDirection)."""
+    """Mimics the C extension Character type from client arm64 (filter, group, gravity, verticalVelocity, setWalkDirection)."""
     def __init__(self, pos=(0.0, 0.0, 0.0), filt=0x00FF, ground_group=0x0004):
         self.position = FakeVec3(*pos)
         self.filter = filt
         self.group = 0x0002
         self.groundGroup = ground_group
+        self.verticalVelocity = -5.0
+        self._gravity = 9.8
         self._walk_dir = FakeVec3(0.0, 0.0, 0.0)
+
+    def getGravity(self):
+        return self._gravity
+
+    def setGravity(self, g):
+        self._gravity = float(g)
 
     def getWalkDirection(self):
         return self._walk_dir
@@ -82,25 +90,27 @@ class MovementScriptTests(unittest.TestCase):
                 tick()
 
                 self.assertAlmostEqual(rate[0], 3.5)
-                # Walk Through Walls keeps only the groundGroup bit (0x0004)
-                self.assertEqual(cc.filter, 0x0004)
+                # Wall Hack disables all collision filter/group + gravity and zeros vertical velocity
+                self.assertEqual(cc.filter, 0)
+                self.assertEqual(cc.group, 0)
+                self.assertAlmostEqual(cc.getGravity(), 0.0)
+                self.assertAlmostEqual(cc.verticalVelocity, 0.0)
 
-                # Airborne (groundGroup == 0) preserves cached ground_group instead of falling through map
-                cc.groundGroup = 0
-                tick()
-                self.assertEqual(cc.filter, 0x0004)
-
-                # Disable both -> restores original speed rate and full filter mask
+                # Disable both -> restores original speed rate, filter, group, and gravity
                 write_cfg(0.0, False)
                 tick()
                 self.assertAlmostEqual(rate[0], 1.0)
                 self.assertEqual(cc.filter, 0x00FF)
+                self.assertEqual(cc.group, 0x0002)
+                self.assertAlmostEqual(cc.getGravity(), 9.8)
 
                 # Stale config forces off
                 write_cfg(5.0, True, ts=time.time() - 20.0)
                 tick()
                 self.assertAlmostEqual(rate[0], 1.0)
                 self.assertEqual(cc.filter, 0x00FF)
+                self.assertEqual(cc.group, 0x0002)
+                self.assertAlmostEqual(cc.getGravity(), 9.8)
 
     def test_speed_hack_fallback_scales_walk_direction_without_compounding(self):
         source = _load_script_source()

@@ -18,6 +18,7 @@ static constexpr ImU32 kColEnemyVis     = IM_COL32(255, 72, 72, 255);
 static constexpr ImU32 kColEnemyHidden  = IM_COL32(255, 190, 50, 255);
 static constexpr ImU32 kColBot          = IM_COL32(90, 200, 255, 255);
 static constexpr ImU32 kColKnocked      = IM_COL32(180, 180, 180, 220);
+static constexpr ImU32 kColEspPurple    = IM_COL32(175, 96, 255, 255);
 static constexpr ImU32 kColAimLine      = IM_COL32(48, 245, 92, 255);
 static constexpr ImU32 kColAimOutline   = IM_COL32(0, 0, 0, 185);
 static constexpr ImU32 kColFov          = IM_COL32(255, 255, 255, 200);
@@ -213,11 +214,11 @@ void RenderESPOverlay(float screenW, float screenH, ImDrawList* drawList,
             float boxY = std::min(e.headY, e.footY);
 
             if (cfg.espLines) {
-                drawList->AddLine(lineStart, ImVec2(centerX, boxY), col, 1.0f);
+                drawList->AddLine(lineStart, ImVec2(centerX, boxY), kColEspPurple, 1.0f);
             }
 
             if (cfg.espShowBox) {
-                const ImU32 boxCol = TeamAccentColor(e.teamId, e.isBot, e.isKnocked);
+                const ImU32 boxCol = kColEspPurple;
                 if (cfg.espBoxStyle == static_cast<int>(BoxStyle::CornerBox)) {
                     DrawCornerBox(drawList, boxX, boxY, boxW, boxH, IM_COL32(0, 0, 0, 165), 2.2f);
                     DrawCornerBox(drawList, boxX, boxY, boxW, boxH, boxCol, 1.2f);

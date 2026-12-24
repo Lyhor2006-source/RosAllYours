@@ -12,8 +12,9 @@ _PB_MOVE_STATE = globals().setdefault('_PB_MOVE_STATE', {
     'speed_rate_applied': False,
     'orig_speeds': {},
     'orig_filters': {},
+    'orig_groups': {},
+    'orig_gravities': {},
     'orig_col': {},
-    'ground_group': 0,
     'cached_cc': None,
     'last_gc_scan': 0.0,
     'last_walk_vec': None,
@@ -232,43 +233,104 @@ def _pb_move_apply_speed(player, scale):
             pass
 
 
+def _pb_move_get_terrain_height(x, z):
+    try:
+        import world
+        scene = world.get_active_scene()
+        if scene is None:
+            return None
+        for obj in (scene, getattr(scene, 'landscape', None)):
+            if obj is not None and hasattr(obj, 'get_height'):
+                try:
+                    h = obj.get_height(x, z)
+                    if isinstance(h, (int, float)):
+                        return float(h)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return None
+
+
 def _pb_move_apply_wall(player, enabled):
     st = _PB_MOVE_STATE
     cc = _pb_move_get_char_ctrl(player)
     if cc is None:
         return
 
-    # Primary: PhysX Character.filter + Character.groundGroup (verified in client arm64)
+    # Primary: Full Wall Hack via PhysX Character.filter=0, group=0, gravity=0
+    # Walks through walls, buildings, objects, vehicles, props, and water without falling through map.
     if hasattr(cc, 'filter'):
         try:
-            cur_filter = int(cc.filter)
             key = id(cc)
+            cur_filter = int(cc.filter)
             if key not in st['orig_filters']:
                 st['orig_filters'][key] = (cc, cur_filter)
             orig_filter = st['orig_filters'][key][1]
 
-            if hasattr(cc, 'groundGroup'):
-                try:
-                    gg = int(cc.groundGroup)
-                    if gg != 0 and (orig_filter & gg) != 0:
-                        st['ground_group'] = gg
-                except Exception:
-                    pass
+            if hasattr(cc, 'group'):
+                cur_group = int(cc.group)
+                if key not in st['orig_groups']:
+                    st['orig_groups'][key] = (cc, cur_group)
+            if hasattr(cc, 'getGravity') and hasattr(cc, 'setGravity'):
+                if key not in st['orig_gravities']:
+                    try:
+                        st['orig_gravities'][key] = (cc, float(cc.getGravity()))
+                    except Exception:
+                        pass
 
             if enabled:
-                gg = st.get('ground_group', 0)
-                if gg != 0 and (orig_filter & gg) != 0:
-                    target = orig_filter & gg
-                elif (orig_filter & 1) != 0:
-                    target = orig_filter & 1
-                else:
-                    target = 0
-                if cur_filter != target:
-                    cc.filter = target
+                if cur_filter != 0:
+                    cc.filter = 0
+                if hasattr(cc, 'group') and int(cc.group) != 0:
+                    cc.group = 0
+                if hasattr(cc, 'setGravity'):
+                    try:
+                        cc.setGravity(0.0)
+                    except Exception:
+                        pass
+                if hasattr(cc, 'verticalVelocity'):
+                    try:
+                        cc.verticalVelocity = 0.0
+                    except Exception:
+                        pass
+                # Keep player above terrain slopes while letting them walk across water/buildings
+                cpos = getattr(cc, 'position', None)
+                if cpos is not None:
+                    try:
+                        px, py, pz = float(cpos.x), float(cpos.y), float(cpos.z)
+                        gy = _pb_move_get_terrain_height(px, pz)
+                        if gy is not None and py < gy:
+                            try:
+                                cpos.y = gy
+                                cc.position = cpos
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                for wattr in ('isInWater', 'inWater', 'is_in_water'):
+                    try:
+                        if getattr(player, wattr, False) is True:
+                            setattr(player, wattr, False)
+                    except Exception:
+                        pass
             else:
                 if cur_filter != orig_filter:
                     cc.filter = orig_filter
                 st['orig_filters'].pop(key, None)
+                if key in st['orig_groups']:
+                    saved_cc, orig_group = st['orig_groups'].pop(key)
+                    try:
+                        if int(saved_cc.group) != orig_group:
+                            saved_cc.group = orig_group
+                    except Exception:
+                        pass
+                if key in st['orig_gravities']:
+                    saved_cc, orig_grav = st['orig_gravities'].pop(key)
+                    try:
+                        saved_cc.setGravity(orig_grav)
+                    except Exception:
+                        pass
             return
         except Exception:
             pass
@@ -282,7 +344,7 @@ def _pb_move_apply_wall(player, enabled):
                 if isinstance(cur, int):
                     if attr not in orig:
                         orig[attr] = cur
-                    target = (orig[attr] & 1) if enabled else orig[attr]
+                    target = 0 if enabled else orig[attr]
                     if cur != target:
                         setattr(cc, attr, target)
         except Exception:
