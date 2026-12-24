@@ -44,3 +44,11 @@ python ../scripts/build_patched_ipa.py
 ```
 
 Device check: enable each feature separately while moving, then together; test a wall and water boundary, disable and respawn. Inspect Caches/0xposeidon/movement-state.json and verify actual displacement/held altitude. Test No Fall Damage separately with wall traversal disabled and compare health before/after a fall.
+
+## Training recheck
+
+The installed-output dylib inspected after commit 55f758f contains both movement and Fly code. Presence of those scripts does not establish their execution. Both resolvers previously missed native properties with component-style names and controllers nested in dict/list/tuple component containers. Both now inspect those paths within bounded local-player searches. This reproduces and corrects a lookup limitation; training's actual component path remains unknown without runtime evidence.
+
+The revised diagnostics include revision training-probe-2, player type, lookup member inventory, config freshness/read errors, callback tick count, velocity, requested position and immediate readback. Readback does not establish persistence through the next physics/server update. No new game offsets were introduced.
+
+Observed after the recheck: 14 movement tests and 2 Fly tests pass, including native-property/container discovery for both resolvers and diagnostic contents. iOS build and device execution remain unavailable here. This recheck did not replace the dylib or IPA output. Obtain Caches/0xposeidon/movement-state.json and fly-state.json while toggled on and moving in training. If those files are absent, obtain bootstrap-state.json and .py_err_full.txt instead to diagnose script startup before further movement changes.

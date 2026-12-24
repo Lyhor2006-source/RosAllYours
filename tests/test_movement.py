@@ -81,7 +81,7 @@ class MovementTests(unittest.TestCase):
         self.assertAlmostEqual(self.cc.position.x, 10.6)
         self.assertAlmostEqual(self.cc.position.z, 30.2)
         self.assertEqual(self.cc.position.y, 20)
-        self.assertEqual((self.cc.filter, self.cc.group), (0, 0))
+        self.assertEqual((self.cc.filter, self.cc.group), (0, 2))
         self.assertEqual(self.cc.verticalVelocity, 0)
         self.cfg()
         self.tick(.05)
@@ -147,6 +147,43 @@ class MovementTests(unittest.TestCase):
     def test_reinstall_has_one_timer(self):
         exec(compile(SOURCE, str(SCRIPT), 'exec'), self.ns)
         self.assertEqual(len(self.timers), 1)
+    def test_native_descriptor_component_container_for_both_features(self):
+        cc = self.cc
+        class NativePlayer:
+            __slots__ = ()
+            @property
+            def movementComponents(self):
+                return {'active': [Wrapper(cc)]}
+        self.player = NativePlayer()
+        self.cfg(2, True)
+        self.tick()
+        self.assertIs(self.ns['_PB_MOVE_STATE']['cc'], cc)
+        self.assertIn('movementComponents.active.0._char', self.ns['_PB_MOVE_STATE']['path'])
+        fly_source = (ROOT / 'src/FlyScript.inc').read_text().split('R"POSEIDON_FLY(\n', 1)[1].rsplit('\n)POSEIDON_FLY"', 1)[0]
+        exec(compile(fly_source, '<fly>', 'exec'), self.ns)
+        found = self.ns['_pb_fly_get_char_ctrl'](self.player)
+        self.assertIs(found, cc)
+    def test_failed_lookup_records_native_component_inventory(self):
+        class NativePlayer:
+            __slots__ = ()
+            @property
+            def movementComponents(self):
+                return {'unsupported': object()}
+        self.player = NativePlayer()
+        self.cfg(2, True)
+        self.tick()
+        data = json.loads((self.directory / 'movement-state.json').read_text())
+        self.assertEqual(data['revision'], 'training-probe-2')
+        self.assertEqual(data['config_status'], 'fresh')
+        self.assertEqual(data['player_type'], 'NativePlayer')
+        self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))
+    def test_diagnostics_contain_input_and_readback(self):
+        self.cfg(2, True)
+        self.tick()
+        data = json.loads((self.directory / 'movement-state.json').read_text())
+        self.assertEqual(data['velocity'], [6, -3, 2])
+        self.assertEqual(data['requested'], data['readback'])
+        self.assertEqual(data['ticks'], 1)
     def test_cpp_raw_string_syntax(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'check.cpp'

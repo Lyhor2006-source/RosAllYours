@@ -9,9 +9,11 @@ import time
 # All-Yours 1.2026.1219.1: getWalkDirection returns velocity;
 # setWalkDirection takes velocity / 60. They are not a symmetric pair.
 _PB_MOVE_ATTRS = (
-    'gameObject', '_phys', '_char', 'char_ctrl', 'character_controller',
+    'gameObject', 'transform', 'collider', 'components', 'componentList', 'comp_list',
+    '_phys', '_char', 'char_ctrl', 'character_controller',
     '_char_ctrl', 'charCtrl', '_charCtrl', 'character', '_character',
     'cc', 'physics', 'phys', 'motor', '_motor', 'controller', '_controller',
+    '_provider', 'provider', '_characterObject', 'characterObject',
 )
 _PB_MOVE_STATE = globals().setdefault('_PB_MOVE_STATE_V2', {
     'owner': None, 'cc': None, 'saved': {}, 'anchor': None,
@@ -28,41 +30,58 @@ def _pb_move_xyz(value):
 
 
 def _pb_move_read_cfg():
+    st = _PB_MOVE_STATE
+    st['config_status'] = 'reading'
     try:
         with open(os.path.join(_POSEIDON_DIR, 'aim_cfg.txt')) as f:
             vals = f.read().split()
         if len(vals) < 81:
+            st['config_status'] = 'short-or-stale'
             return (1.0, False)
         age = time.time() - float(vals[42])
         if not (0.0 <= age <= 5.0):
+            st['config_status'] = 'short-or-stale'
             return (1.0, False)
         speed = float(vals[79])
         if math.isnan(speed) or math.isinf(speed) or speed <= 0:
             speed = 1.0
+        st['config_status'] = 'fresh'
         return (max(1.0, min(100.0, speed)), float(vals[80]) >= 0.5)
-    except Exception:
+    except Exception as exc:
+        st['config_status'] = 'read-error: %s' % exc
         return (1.0, False)
 
 
 def _pb_move_get_char_ctrl(player):
-    # Only search objects owned by this player, including native descriptors
-    # and slots. A nearest-object GC scan may select another player's Character.
+    # Native descriptors and component containers are absent from vars/slots.
+    # Keep the search rooted at the local player; never search global entities.
+    st = _PB_MOVE_STATE
+    st['lookup_trace'] = []
     queue = [(player, 'player', 0)]
     visited = set()
-    while queue and len(visited) < 96:
+    while queue and len(visited) < 192:
         obj, path, depth = queue.pop(0)
         if obj is None or id(obj) in visited:
             continue
         visited.add(id(obj))
-        if (callable(getattr(obj, 'getWalkDirection', None)) and
-                hasattr(obj, 'position')):
-            _PB_MOVE_STATE['path'] = path
-            return obj
-        if depth >= 4:
+        try:
+            if (callable(getattr(obj, 'getWalkDirection', None)) and
+                    hasattr(obj, 'position')):
+                st['path'] = path
+                return obj
+        except Exception:
+            continue
+        if depth >= 6:
             continue
         names = list(_PB_MOVE_ATTRS)
         try:
             names.extend(vars(obj).keys())
+        except Exception:
+            pass
+        try:
+            names.extend(name for name in dir(obj) if any(tag in name.lower()
+                for tag in ('phys', 'char', 'motor', 'movement', 'component', 'controller', 'gameobject',
+                            'transform', 'collider', 'provider', 'body', 'rigid', 'move', 'ctrl')))
         except Exception:
             pass
         try:
@@ -71,14 +90,60 @@ def _pb_move_get_char_ctrl(player):
                 names.extend((slots,) if isinstance(slots, str) else slots)
         except Exception:
             pass
-        for name in set(names):
-            try:
-                child = getattr(obj, name, None)
-                if child is not None and not isinstance(child, (int, float, str, bytes, bool)):
+        children = []
+        if isinstance(obj, dict):
+            children = [(str(key), value) for key, value in list(obj.items())[:64]]
+        elif isinstance(obj, (list, tuple)):
+            children = [(str(index), value) for index, value in enumerate(obj[:64])]
+        else:
+            seen_names = set()
+            for name in names[:256]:
+                if name in seen_names or name in ('entities', 'space', 'target', 'parent'):
+                    continue
+                seen_names.add(name)
+                try:
+                    children.append((name, getattr(obj, name, None)))
+                except Exception:
+                    pass
+        if len(st['lookup_trace']) < 32:
+            st['lookup_trace'].append(dict(path=path, type=type(obj).__name__,
+                members=[name for name, child in children][:48]))
+        for name, child in children:
+            if (child is not None and not callable(child) and
+                    not isinstance(child, (int, float, str, bytes, bool))):
+                if len(queue) < 256:
                     queue.append((child, path + '.' + name, depth + 1))
-            except Exception:
-                pass
+    st['path'] = ''
     return None
+
+def _pb_move_set_layers(disable):
+    st = _PB_MOVE_STATE
+    saved_layers = st.setdefault('saved_layers', {})
+    try:
+        import scene_col
+        if not (hasattr(scene_col, 'set_layer_collision') and hasattr(scene_col, 'get_layer_collision')):
+            return
+        if disable:
+            if not saved_layers:
+                for j in range(32):
+                    try:
+                        saved_layers[j] = bool(scene_col.get_layer_collision(0, j))
+                    except Exception:
+                        pass
+            for j in saved_layers:
+                try:
+                    scene_col.set_layer_collision(0, j, False)
+                except Exception:
+                    pass
+        elif saved_layers:
+            for j, orig_val in list(saved_layers.items()):
+                try:
+                    scene_col.set_layer_collision(0, j, orig_val)
+                except Exception:
+                    pass
+                saved_layers.pop(j, None)
+    except Exception:
+        pass
 
 
 def _pb_move_restore():
@@ -90,6 +155,7 @@ def _pb_move_restore():
             del st['saved'][name]
         except Exception as exc:
             st['error'] = 'restore %s: %s' % (name, exc)
+    _pb_move_set_layers(False)
     st['anchor'] = None
 
 
@@ -103,6 +169,11 @@ def _pb_move_diag(speed, wall):
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
                     controller_path=st['path'], controller_found=st['cc'] is not None,
                     position_writes=st['writes'], error=st['error'])
+        data.update(revision='training-probe-2', player_type=type(st.get('owner')).__name__,
+                    ticks=st.get('ticks', 0), velocity=st.get('velocity'),
+                    before=st.get('before'), requested=st.get('requested'),
+                    readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
+                    config_status=st.get('config_status', 'unknown'))
         with open(os.path.join(_POSEIDON_DIR, 'movement-state.json'), 'w') as f:
             json.dump(data, f)
     except Exception:
@@ -111,6 +182,7 @@ def _pb_move_diag(speed, wall):
 
 def _pb_move_tick():
     st = _PB_MOVE_STATE
+    st['ticks'] = st.get('ticks', 0) + 1
     speed, wall = _pb_move_read_cfg()
     now = time.time()
     previous = st['last_tick']
@@ -136,18 +208,25 @@ def _pb_move_tick():
         if not wall and speed <= 1.0:
             return
         velocity = _pb_move_xyz(cc.getWalkDirection())
+        st['velocity'] = velocity
         position = cc.position
         px, py, pz = _pb_move_xyz(position)
         if wall:
-            # Character.position is writable; gravity methods are absent.
-            # Hold altitude instead of assigning guessed water/swimming flags.
+            # Keep group != 0 so bit 16 of PxFilterData.word3 stays set (0x00daa4dc);
+            # setting group=0 makes PhysX skip filter checks and collide with everything.
             if st['anchor'] is None:
                 st['anchor'] = (px, py, pz)
-            for name in ('filter', 'group'):
-                if hasattr(cc, name):
-                    if name not in st['saved']:
-                        st['saved'][name] = getattr(cc, name)
-                    setattr(cc, name, 0)
+            if hasattr(cc, 'filter'):
+                if 'filter' not in st['saved']:
+                    st['saved']['filter'] = getattr(cc, 'filter')
+                setattr(cc, 'filter', 0)
+            if hasattr(cc, 'group'):
+                cur_grp = getattr(cc, 'group')
+                if cur_grp == 0:
+                    if 'group' not in st['saved']:
+                        st['saved']['group'] = cur_grp
+                    setattr(cc, 'group', 1)
+            _pb_move_set_layers(True)
             ax, ay, az = st['anchor']
             target = (ax + velocity[0] * dt * speed, ay,
                       az + velocity[2] * dt * speed)
@@ -156,7 +235,10 @@ def _pb_move_tick():
             target = (px + velocity[0] * dt * (speed - 1.0), py,
                       pz + velocity[2] * dt * (speed - 1.0))
         position.x, position.y, position.z = target
+        st['before'] = (px, py, pz)
+        st['requested'] = target
         cc.position = position
+        st['readback'] = _pb_move_xyz(cc.position)
         if wall:
             st['anchor'] = target
             if hasattr(cc, 'verticalVelocity'):
