@@ -270,8 +270,8 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float x, float y, float w) {
     ToggleLine(dl, "speed_hack_enabled", rx, mry, rw, kToggleH, "Speed Hack", &m.speedHackEnabled);
     mry += kToggleH;
     if (showSpeedSlider) {
-        std::snprintf(v, sizeof v, "%.2fx", m.speedHackScale);
-        SliderLine(dl, "speed_hack_scale", rx, mry, rw, kSliderH, "Speed Multiplier", v, &m.speedHackScale, 1.0f, 5.0f, 0.1f);
+        std::snprintf(v, sizeof v, "%.0f", m.speedHackScale);
+        SliderLine(dl, "speed_hack_scale", rx, mry, rw, kSliderH, "Speed", v, &m.speedHackScale, 0.0f, 100.0f, 1.0f);
         mry += kSliderH;
     }
     ToggleLine(dl, "wall_walk_enabled", rx, mry, rw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);

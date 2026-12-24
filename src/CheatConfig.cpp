@@ -59,7 +59,7 @@ std::string CheatConfig::serializeAimCfg(float screenW, float screenH, float sca
     c[77] = noGrass ? 1.0 : 0.0;
     c[78] = static_cast<double>(std::clamp(hitEffectMode, 0, 12));
     c[79] = speedHackEnabled && std::isfinite(speedHackScale)
-        ? std::clamp(speedHackScale, 1.0f, 5.0f) : 1.0f;
+        ? std::clamp(speedHackScale, 0.0f, 100.0f) : 0.0f;
     c[80] = wallWalkEnabled ? 1.0 : 0.0;
     c[99] = 0.0;
 

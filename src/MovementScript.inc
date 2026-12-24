@@ -1,4 +1,4 @@
-R"POSEIDON_MOVEMENT(
+R"POSEIDON_MOVE(
 # -*- coding: utf-8 -*-
 import BigWorld
 import os
@@ -25,7 +25,7 @@ def _pb_move_read_cfg():
         if not (0.0 <= age <= 5.0):
             return (1.0, False)
         spd = float(vals[79])
-        if spd < 1.0 or spd > 5.0:
+        if spd <= 0.0 or spd > 100.0:
             spd = 1.0
         wall = float(vals[80]) >= 0.5
         return (spd, wall)
@@ -149,4 +149,4 @@ def _pb_move_install():
 
 
 _pb_move_install()
-)POSEIDON_MOVEMENT"
+)POSEIDON_MOVE"
