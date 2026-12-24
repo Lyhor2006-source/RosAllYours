@@ -23,6 +23,7 @@ public:
     void DrainBloodHits(std::vector<BloodHitEvent>& out);
 
     std::string GetStatus() const;
+    bool ExportErrorLog() const;
 
 private:
     PythonBridge() = default;

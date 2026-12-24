@@ -2,6 +2,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <CommonCrypto/CommonHMAC.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 #include "PythonBridge.h"
 #include "IosPythonRuntime.h"
@@ -147,6 +148,46 @@ std::string PythonBridge::GetStatus() const {
     return status_;
 }
 
+bool PythonBridge::ExportErrorLog() const {
+    std::string dir;
+    std::string curStatus;
+    {
+        std::lock_guard<std::mutex> lock(gBridgeMtx);
+        dir = workDir_;
+        curStatus = status_;
+    }
+    std::string content;
+    if (!dir.empty()) {
+        for (const char* name : {"/.py_err_full.txt", "/.py_err.txt"}) {
+            if (std::FILE* f = std::fopen((dir + name).c_str(), "rb")) {
+                char buf[8192] = {};
+                const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
+                std::fclose(f);
+                if (n > 0) {
+                    content.assign(buf, n);
+                    break;
+                }
+            }
+        }
+    }
+    if (content.empty()) {
+        content = curStatus;
+    }
+    @autoreleasepool {
+        NSString* text = [NSString stringWithUTF8String:content.c_str()];
+        if (text) {
+            [UIPasteboard generalPasteboard].string = text;
+            NSArray<NSString*>* docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+            if (docs.firstObject) {
+                NSString* outPath = [docs.firstObject stringByAppendingPathComponent:@"poseidon_error.txt"];
+                [text writeToFile:outPath atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 bool PythonBridge::BootstrapSupportScript() {
     if (!KeyAuth::IsAuthorized()) {
         std::lock_guard<std::mutex> lock(gBridgeMtx);
@@ -269,7 +310,9 @@ bool PythonBridge::BootstrapSupportScript() {
     }
 
     const std::string errPath = workDir_ + "/.py_err.txt";
+    const std::string errFullPath = workDir_ + "/.py_err_full.txt";
     std::remove(errPath.c_str());
+    std::remove(errFullPath.c_str());
 
     std::string escaped;
     escaped.reserve(plaintext.size() + 256);
@@ -289,14 +332,17 @@ bool PythonBridge::BootstrapSupportScript() {
         "except BaseException as _pe:\n"
         "    try:\n"
         "        import sys as _sys, traceback as _tb\n"
+        "        _full = _tb.format_exc()\n"
         "        _frames = _tb.extract_tb(_sys.exc_info()[2])\n"
         "        _ln = _frames[-1][1] if _frames else 0\n"
         "        _s = str(_pe).replace('global name ', '').replace(' is not defined', '')\n"
         "        _msg = '%s L%s' % (_s, _ln)\n"
         "    except BaseException:\n"
-        "        _msg = repr(_pe)\n"
+        "        _full = repr(_pe)\n"
+        "        _msg = _full\n"
         "    try:\n"
         "        open('" + errPath + "', 'wb').write(_msg.encode('utf-8', 'replace') if not isinstance(_msg, str) else _msg)\n"
+        "        open('" + errFullPath + "', 'wb').write(_full.encode('utf-8', 'replace') if not isinstance(_full, str) else _full)\n"
         "    except BaseException:\n"
         "        pass\n"
         "    raise\n";

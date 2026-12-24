@@ -614,7 +614,8 @@ float SectionPreferences(ImDrawList* dl, UiModel& m, float x, float y, float w) 
 }
 
 float SectionStatusLicense(ImDrawList* dl, float x, float y, float w) {
-    const float h = kPanelPad * 2.f + kHeadingH + 104.f;
+    static double sCopiedUntil = 0.0;
+    const float h = kPanelPad * 2.f + kHeadingH + 148.f;
     SectionPanel(dl, x, y, w, h, "LICENSE & ENGINE");
     const float rx = x + kPanelPad + 4.f, rw = w - (kPanelPad + 4.f) * 2.f;
     float ry = y + kPanelPad + kHeadingH + 4.f;
@@ -632,6 +633,14 @@ float SectionStatusLicense(ImDrawList* dl, float x, float y, float w) {
 
     if (ActionButton(dl, "##logout_key", rx, ry, rw, 36.f, "Change License Key", false)) {
         KeyAuth::Logout();
+    }
+    ry += 44.f;
+
+    const char* errBtn = (ImGui::GetTime() < sCopiedUntil) ? "Copied & Saved!" : "Copy / Save Error Log";
+    if (ActionButton(dl, "##export_err", rx, ry, rw, 36.f, errBtn, false)) {
+        if (Poseidon::PythonBridge::Instance().ExportErrorLog()) {
+            sCopiedUntil = ImGui::GetTime() + 2.5;
+        }
     }
     return y + h;
 }
