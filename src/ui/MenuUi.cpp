@@ -272,7 +272,7 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     const bool showFlySlider = m.flyEnabled;
     const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 4.f +
                        (showSpeedSlider ? kSliderH : 0.f) +
-                       (showFlySlider ? kSliderH : 0.f);
+                       (showFlySlider ? kSliderH : 0.f) + 42.f;
     SectionPanel(dl, colX, yr, colW, movH, "MOVEMENT");
     float mry = yr + kPanelPad + kHeadingH;
     ToggleLine(dl, "speed_hack_enabled", rrx, mry, rrw, kToggleH, "Speed Hack", &m.speedHackEnabled);
@@ -291,6 +291,17 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     if (showFlySlider) {
         std::snprintf(v, sizeof v, "%.0f", m.flySpeed);
         SliderLine(dl, "fly_speed", rrx, mry, rrw, kSliderH, "Fly Speed", v, &m.flySpeed, 1.0f, 100.0f, 1.0f);
+        mry += kSliderH;
+    }
+    mry += 6.f;
+    {
+        static double sMoveDebugCopiedUntil = 0.0;
+        const char* dbgLabel = (ImGui::GetTime() < sMoveDebugCopiedUntil) ? "Debug Copied!" : "Copy Move Debug";
+        if (ActionButton(dl, "##copy_move_dbg", rrx, mry, rrw, 34.f, dbgLabel, false)) {
+            if (Poseidon::PythonBridge::Instance().ExportErrorLog()) {
+                sMoveDebugCopiedUntil = ImGui::GetTime() + 2.5;
+            }
+        }
     }
     yr += movH + kGap;
 

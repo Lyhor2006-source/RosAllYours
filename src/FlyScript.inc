@@ -144,6 +144,20 @@ def _pb_fly_diag(enabled, speed, vert):
         return
     st['last_diag'] = now
     try:
+        owner = st.get('owner')
+        p_attrs = []
+        go_attrs = []
+        if owner is not None and st['cc'] is None:
+            try:
+                p_attrs = [n for n in dir(owner) if not n.startswith('__')][:60]
+            except Exception:
+                pass
+            go = getattr(owner, 'gameObject', None)
+            if go is not None:
+                try:
+                    go_attrs = [n for n in dir(go) if not n.startswith('__')][:60]
+                except Exception:
+                    pass
         data = dict(
             timestamp=now,
             fly_enabled=enabled,
@@ -154,15 +168,40 @@ def _pb_fly_diag(enabled, speed, vert):
             position_writes=st['writes'],
             error=st['error'],
         )
-        data.update(revision='training-probe-2', player_type=type(st.get('owner')).__name__,
+        data.update(revision='training-probe-3', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
+                    player_attrs=p_attrs, go_attrs=go_attrs,
                     config_status=st.get('config_status', 'unknown'))
         with open(os.path.join(_POSEIDON_DIR, 'fly-state.json'), 'w') as f:
             json.dump(data, f)
     except Exception:
         pass
+
+
+def _pb_fly_fast_resolve(player, path):
+    if not path or not path.startswith('player.'):
+        return None
+    cur = player
+    for part in path.split('.')[1:]:
+        if cur is None:
+            return None
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, (list, tuple)):
+            try:
+                cur = cur[int(part)]
+            except Exception:
+                return None
+        else:
+            cur = getattr(cur, part, None)
+    try:
+        if cur is not None and callable(getattr(cur, 'getWalkDirection', None)) and hasattr(cur, 'position'):
+            return cur
+    except Exception:
+        pass
+    return None
 
 
 def _pb_fly_tick():
@@ -175,19 +214,33 @@ def _pb_fly_tick():
     dt = min(0.1, max(0.0, now - previous)) if previous is not None else 0.0
     try:
         player = BigWorld.player()
-        cc = _pb_fly_get_char_ctrl(player) if player is not None else None
+        if not enabled:
+            if st['was_active'] or st['orig_gravity'] is not None or st['anchor'] is not None:
+                _pb_fly_restore()
+            if player is not st['owner']:
+                st.update(owner=player, cc=None, path='', last_lookup=0.0)
+            st['error'] = ''
+            return
+        if player is None:
+            if st['owner'] is not None or st['cc'] is not None:
+                _pb_fly_restore()
+                st.update(owner=None, cc=None, path='', last_lookup=0.0)
+            st['error'] = 'BigWorld.player() is None'
+            return
+        cc = None
+        if player is st['owner'] and st['cc'] is not None:
+            cc = _pb_fly_fast_resolve(player, st['path'])
+        if cc is None:
+            if player is not st['owner'] or st['cc'] is not None or (now - st.get('last_lookup', 0.0)) >= 2.0:
+                st['last_lookup'] = now
+                cc = _pb_fly_get_char_ctrl(player)
         if player is not st['owner'] or cc is not st['cc']:
             _pb_fly_restore()
             st.update(owner=player, cc=cc, path=st['path'] if cc is not None else '')
             dt = 0.0
         st['error'] = ''
         if cc is None:
-            if enabled:
-                st['error'] = 'local Character with position/getWalkDirection unavailable'
-            return
-        if not enabled:
-            if st['was_active'] or st['orig_gravity'] is not None or st['anchor'] is not None:
-                _pb_fly_restore()
+            st['error'] = 'local Character with position/getWalkDirection unavailable'
             return
 
         if st['orig_gravity'] is None and callable(getattr(cc, 'getGravity', None)) and callable(getattr(cc, 'setGravity', None)):

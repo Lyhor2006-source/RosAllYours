@@ -158,20 +158,31 @@ bool PythonBridge::ExportErrorLog() const {
     }
     std::string content;
     if (!dir.empty()) {
-        for (const char* name : {"/.py_err_full.txt", "/.py_err.txt"}) {
-            if (std::FILE* f = std::fopen((dir + name).c_str(), "rb")) {
+        auto appendFile = [&](const char* label, const char* relPath) {
+            if (std::FILE* f = std::fopen((dir + relPath).c_str(), "rb")) {
                 char buf[8192] = {};
                 const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
                 std::fclose(f);
                 if (n > 0) {
-                    content.assign(buf, n);
-                    break;
+                    if (!content.empty()) content += "\n---\n";
+                    content += label;
+                    content += "\n";
+                    content.append(buf, n);
+                    return true;
                 }
             }
+            return false;
+        };
+        if (!appendFile("[py_err_full]", "/.py_err_full.txt")) {
+            appendFile("[py_err]", "/.py_err.txt");
         }
+        appendFile("[movement-state.json]", "/movement-state.json");
+        appendFile("[fly-state.json]", "/fly-state.json");
     }
     if (content.empty()) {
         content = curStatus;
+    } else {
+        content = "[status] " + curStatus + "\n" + content;
     }
     @autoreleasepool {
         NSString* text = [NSString stringWithUTF8String:content.c_str()];

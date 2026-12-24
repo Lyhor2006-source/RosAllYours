@@ -166,18 +166,57 @@ def _pb_move_diag(speed, wall):
         return
     st['last_diag'] = now
     try:
+        owner = st.get('owner')
+        p_attrs = []
+        go_attrs = []
+        if owner is not None and st['cc'] is None:
+            try:
+                p_attrs = [n for n in dir(owner) if not n.startswith('__')][:60]
+            except Exception:
+                pass
+            go = getattr(owner, 'gameObject', None)
+            if go is not None:
+                try:
+                    go_attrs = [n for n in dir(go) if not n.startswith('__')][:60]
+                except Exception:
+                    pass
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
                     controller_path=st['path'], controller_found=st['cc'] is not None,
                     position_writes=st['writes'], error=st['error'])
-        data.update(revision='training-probe-2', player_type=type(st.get('owner')).__name__,
+        data.update(revision='training-probe-3', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
+                    player_attrs=p_attrs, go_attrs=go_attrs,
                     config_status=st.get('config_status', 'unknown'))
         with open(os.path.join(_POSEIDON_DIR, 'movement-state.json'), 'w') as f:
             json.dump(data, f)
     except Exception:
         pass
+
+
+def _pb_move_fast_resolve(player, path):
+    if not path or not path.startswith('player.'):
+        return None
+    cur = player
+    for part in path.split('.')[1:]:
+        if cur is None:
+            return None
+        if isinstance(cur, dict):
+            cur = cur.get(part)
+        elif isinstance(cur, (list, tuple)):
+            try:
+                cur = cur[int(part)]
+            except Exception:
+                return None
+        else:
+            cur = getattr(cur, part, None)
+    try:
+        if cur is not None and callable(getattr(cur, 'getWalkDirection', None)) and hasattr(cur, 'position'):
+            return cur
+    except Exception:
+        pass
+    return None
 
 
 def _pb_move_tick():
@@ -190,8 +229,30 @@ def _pb_move_tick():
     # Do not catch up suspended frames with a large teleport.
     dt = min(0.1, max(0.0, now - previous)) if previous is not None else 0.0
     try:
+        active = wall or speed > 1.0
         player = BigWorld.player()
-        cc = _pb_move_get_char_ctrl(player) if player is not None else None
+        if not active:
+            if st['saved'] or st['anchor'] is not None or st.get('saved_layers'):
+                _pb_move_restore()
+            if player is not st['owner']:
+                st.update(owner=player, cc=None, path='', last_lookup=0.0)
+            st['error'] = ''
+            return
+        if player is None:
+            if st['owner'] is not None or st['cc'] is not None:
+                _pb_move_restore()
+                if st['saved']:
+                    raise RuntimeError('previous controller restore pending')
+                st.update(owner=None, cc=None, path='', last_lookup=0.0)
+            st['error'] = 'BigWorld.player() is None'
+            return
+        cc = None
+        if player is st['owner'] and st['cc'] is not None:
+            cc = _pb_move_fast_resolve(player, st['path'])
+        if cc is None:
+            if player is not st['owner'] or st['cc'] is not None or (now - st.get('last_lookup', 0.0)) >= 2.0:
+                st['last_lookup'] = now
+                cc = _pb_move_get_char_ctrl(player)
         if player is not st['owner'] or cc is not st['cc']:
             _pb_move_restore()
             if st['saved']:
@@ -200,13 +261,10 @@ def _pb_move_tick():
             dt = 0.0
         st['error'] = ''
         if cc is None:
-            if wall or speed > 1.0:
-                st['error'] = 'local Character with position/getWalkDirection unavailable'
+            st['error'] = 'local Character with position/getWalkDirection unavailable'
             return
         if not wall:
             _pb_move_restore()
-        if not wall and speed <= 1.0:
-            return
         velocity = _pb_move_xyz(cc.getWalkDirection())
         st['velocity'] = velocity
         position = cc.position
