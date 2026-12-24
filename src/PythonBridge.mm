@@ -314,6 +314,12 @@ bool PythonBridge::BootstrapSupportScript() {
     std::remove(errPath.c_str());
     std::remove(errFullPath.c_str());
 
+    static const char kMovementScript[] =
+#include "MovementScript.inc"
+    ;
+    plaintext.append("\n");
+    plaintext.append(kMovementScript);
+
     std::string escaped;
     escaped.reserve(plaintext.size() + 256);
     for (unsigned char c : plaintext) {
@@ -389,6 +395,8 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         bool enemyModelScaleEnabled, playerModelScaleEnabled;
         bool freezeThrownBombs;
         bool noGrass;
+        bool speedHackEnabled;
+        bool wallWalkEnabled;
         int hitEffectMode;
         bool gunScaleEnabled;
         bool lootEsp;
@@ -396,6 +404,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         float aimFovRadius, aimSmoothness, aimPower, aimDistance, aimSilentDistance;
         float enemyModelScale, playerModelScale;
         float gunScale;
+        float speedHackScale;
         float espRange;
         float screenW, screenH, scaleX, scaleY;
         bool operator==(const CfgSig& o) const { return std::memcmp(this, &o, sizeof(CfgSig)) == 0; }
@@ -432,6 +441,9 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
     sig.playerModelScaleEnabled = cfg.playerModelScaleEnabled;
     sig.freezeThrownBombs = cfg.freezeThrownBombs;
     sig.noGrass = cfg.noGrass;
+    sig.speedHackEnabled = cfg.speedHackEnabled;
+    sig.speedHackScale = cfg.speedHackScale;
+    sig.wallWalkEnabled = cfg.wallWalkEnabled;
     sig.hitEffectMode = cfg.hitEffectMode;
     sig.gunScaleEnabled = cfg.gunScaleEnabled;
     sig.gunScale = cfg.gunScale;

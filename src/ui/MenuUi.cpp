@@ -261,7 +261,21 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float x, float y, float w) {
     SectionPanel(dl, x, envY, w, envH, "ENVIRONMENT");
     ToggleLine(dl, "no_grass", rx, envY + kPanelPad + kHeadingH,
                rw, kToggleH, "No Grass", &m.noGrass);
-    return envY + envH;
+
+    const float movY = envY + envH + kGap;
+    const bool showSpeedSlider = m.speedHackEnabled;
+    const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 2.f + (showSpeedSlider ? kSliderH : 0.f);
+    SectionPanel(dl, x, movY, w, movH, "MOVEMENT");
+    float mry = movY + kPanelPad + kHeadingH;
+    ToggleLine(dl, "speed_hack_enabled", rx, mry, rw, kToggleH, "Speed Hack", &m.speedHackEnabled);
+    mry += kToggleH;
+    if (showSpeedSlider) {
+        std::snprintf(v, sizeof v, "%.2fx", m.speedHackScale);
+        SliderLine(dl, "speed_hack_scale", rx, mry, rw, kSliderH, "Speed Multiplier", v, &m.speedHackScale, 1.0f, 5.0f, 0.1f);
+        mry += kSliderH;
+    }
+    ToggleLine(dl, "wall_walk_enabled", rx, mry, rw, kToggleH, "Walk Through Walls", &m.wallWalkEnabled);
+    return movY + movH;
 }
 
 float DrawEspPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
@@ -771,6 +785,9 @@ void SyncModelToCheatConfig(const UiModel& m) {
     cfg.gunScaleEnabled = m.gunScaleEnabled;
     cfg.freezeThrownBombs = m.freezeThrownBombs;
     cfg.noGrass = m.noGrass;
+    cfg.speedHackEnabled = m.speedHackEnabled;
+    cfg.speedHackScale = m.speedHackScale;
+    cfg.wallWalkEnabled = m.wallWalkEnabled;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));
         const int idx = std::clamp(m.hitEffectMode, 0, kHitEffectIdCount - 1);

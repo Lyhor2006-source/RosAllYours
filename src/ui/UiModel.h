@@ -61,6 +61,9 @@ struct UiModel {
     float gunScale = 1.f;
     bool freezeThrownBombs = false;
     bool noGrass = false;
+    bool speedHackEnabled = false;
+    float speedHackScale = 1.5f;
+    bool wallWalkEnabled = false;
     int hitEffectMode = 0;
 
     static constexpr const char* kHitEffectModes[] = {
