@@ -21,18 +21,7 @@ jobs:
       - name: Check v155 bomb freeze behavior
         run: python3 -m unittest discover -s tests -p test_bomb_freeze.py -v
 
-      - name: Check payload build key
-        env:
-          RYOMENX_PAYLOAD_KEY: ${{ secrets.RYOMENX_PAYLOAD_KEY }}
-        run: |
-          if [[ ! "$RYOMENX_PAYLOAD_KEY" =~ ^[0-9a-fA-F]{64}$ ]]; then
-            echo "::error::Set repository secret RYOMENX_PAYLOAD_KEY to the 64-character hex payload key."
-            exit 1
-          fi
-
-      - name: Encrypt 0xposeidon Python payload (AES-256-CTR + HMAC-SHA256)
-        env:
-          RYOMENX_PAYLOAD_KEY: ${{ secrets.RYOMENX_PAYLOAD_KEY }}
+      - name: Validate 0xposeidon Python payload & generate stub
         run: |
           python3 -m py_compile python/0xposeidon_allyours.py
           python3 -m venv .build-venv
