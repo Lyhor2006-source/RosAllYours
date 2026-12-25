@@ -37,19 +37,20 @@ def _pb_move_read_cfg():
             vals = f.read().split()
         if len(vals) < 81:
             st['config_status'] = 'short-or-stale'
-            return (1.0, False)
+            return (1.0, False, False)
         age = time.time() - float(vals[42])
         if not (0.0 <= age <= 5.0):
             st['config_status'] = 'short-or-stale'
-            return (1.0, False)
+            return (1.0, False, False)
         speed = float(vals[79])
         if math.isnan(speed) or math.isinf(speed) or speed <= 0:
             speed = 1.0
+        fly_on = len(vals) >= 83 and float(vals[82]) >= 0.5
         st['config_status'] = 'fresh'
-        return (max(1.0, min(100.0, speed)), float(vals[80]) >= 0.5)
+        return (max(1.0, min(100.0, speed)), float(vals[80]) >= 0.5, fly_on)
     except Exception as exc:
         st['config_status'] = 'read-error: %s' % exc
-        return (1.0, False)
+        return (1.0, False, False)
 
 
 _PB_MOVE_SKIP_SUBSTRS = (
@@ -168,34 +169,42 @@ def _pb_move_get_char_ctrl(player):
     st['path'] = ''
     return None
 
-def _pb_move_set_layers(disable):
-    st = _PB_MOVE_STATE
-    saved_layers = st.setdefault('saved_layers', {})
+def _pb_move_ray(sx, sy, sz, ex, ey, ez):
     try:
-        import scene_col
-        if not (hasattr(scene_col, 'set_layer_collision') and hasattr(scene_col, 'get_layer_collision')):
-            return
-        if disable:
-            if not saved_layers:
-                for j in range(32):
-                    try:
-                        saved_layers[j] = bool(scene_col.get_layer_collision(0, j))
-                    except Exception:
-                        pass
-            for j in saved_layers:
-                try:
-                    scene_col.set_layer_collision(0, j, False)
-                except Exception:
-                    pass
-        elif saved_layers:
-            for j, orig_val in list(saved_layers.items()):
-                try:
-                    scene_col.set_layer_collision(0, j, orig_val)
-                except Exception:
-                    pass
-                saved_layers.pop(j, None)
+        import math3d
+        sc = None
+        try:
+            import world
+            scene = world.get_active_scene()
+            sc = getattr(scene, 'scene_col', None) if scene is not None else None
+        except Exception:
+            pass
+        if sc is None:
+            try:
+                import scene_col as sc
+            except Exception:
+                return None
+        hit_fn = getattr(sc, 'hit_by_ray', None)
+        if not callable(hit_fn):
+            return None
+        res = hit_fn(math3d.vector(sx, sy, sz), math3d.vector(ex, ey, ez))
+        if res and res[0] and res[1] is not None:
+            pt = _pb_move_xyz(res[1])
+            nrm = _pb_move_xyz(res[2]) if (len(res) > 2 and res[2] is not None) else (0.0, 1.0, 0.0)
+            frac = float(res[3]) if (len(res) > 3 and res[3] is not None) else 1.0
+            return (pt, nrm, frac)
     except Exception:
         pass
+    return None
+
+
+def _pb_move_ground_y(tx, ref_y, tz, up_range=4.0, down_range=12.0):
+    hit = _pb_move_ray(tx, ref_y + up_range, tz, tx, ref_y - down_range, tz)
+    if hit is not None:
+        pt, nrm, _ = hit
+        if nrm[1] >= 0.55:
+            return pt[1]
+    return None
 
 
 def _pb_move_restore():
@@ -207,7 +216,6 @@ def _pb_move_restore():
             del st['saved'][name]
         except Exception as exc:
             st['error'] = 'restore %s: %s' % (name, exc)
-    _pb_move_set_layers(False)
     st['anchor'] = None
 
 
@@ -274,7 +282,7 @@ def _pb_move_fast_resolve(player, path):
 def _pb_move_tick():
     st = _PB_MOVE_STATE
     st['ticks'] = st.get('ticks', 0) + 1
-    speed, wall = _pb_move_read_cfg()
+    speed, wall, fly_on = _pb_move_read_cfg()
     now = time.time()
     previous = st['last_tick']
     st['last_tick'] = now
@@ -284,7 +292,7 @@ def _pb_move_tick():
         active = wall or speed > 1.0
         player = BigWorld.player()
         if not active:
-            if st['saved'] or st['anchor'] is not None or st.get('saved_layers'):
+            if st['saved'] or st['anchor'] is not None:
                 _pb_move_restore()
             if player is not st['owner']:
                 st.update(owner=player, cc=None, path='', last_lookup=0.0)
@@ -322,10 +330,11 @@ def _pb_move_tick():
         st['velocity'] = velocity
         position = cc.position
         px, py, pz = _pb_move_xyz(position)
+        vx, _, vz = velocity
         if wall:
-            # Keep group != 0 so bit 16 of PxFilterData.word3 stays set (0x00daa4dc);
-            # setting group=0 makes PhysX skip filter checks and collide with everything.
-            st['last_scaled_walk'] = None
+            # Keep group != 0 so bit 16 of PxFilterData.word3 stays set (0x00daa4dc).
+            # Follow terrain height via vertical raycast so uphill slopes never bury you
+            # underground, while holding altitude over water/void and letting Fly own Y.
             if st['anchor'] is None:
                 st['anchor'] = (px, py, pz)
             if hasattr(cc, 'filter'):
@@ -338,55 +347,58 @@ def _pb_move_tick():
                     if 'group' not in st['saved']:
                         st['saved']['group'] = cur_grp
                     setattr(cc, 'group', 1)
-            _pb_move_set_layers(True)
             ax, ay, az = st['anchor']
-            tx = ax + velocity[0] * dt * speed
-            tz = az + velocity[2] * dt * speed
-            target = (tx, ay, tz)
+            tx = ax + vx * dt * speed
+            tz = az + vz * dt * speed
+            if fly_on:
+                ty = py
+            else:
+                gy = _pb_move_ground_y(tx, max(ay, py), tz, up_range=8.0, down_range=12.0)
+                if gy is not None:
+                    ty = gy
+                else:
+                    ty = ay
+            target = (tx, ty, tz)
             position.x, position.y, position.z = target
             st['before'] = (px, py, pz)
             st['requested'] = target
             cc.position = position
             st['readback'] = _pb_move_xyz(cc.position)
             st['anchor'] = target
-            if hasattr(cc, 'verticalVelocity'):
+            if not fly_on and hasattr(cc, 'verticalVelocity'):
                 cc.verticalVelocity = 0.0
             st['writes'] += 1
         elif speed > 1.0:
-            # Speed Hack ONLY (Wall Hack OFF): scale native PhysX walk velocity via
-            # setWalkDirection (dividing by 60.0 to counter setWalkDirection's *60.0)
-            # so PhysX collision and terrain/slope stepping remain 100% intact.
-            vx, vy, vz = velocity
-            horiz = math.hypot(vx, vz)
-            if horiz < 1e-4:
-                st['last_scaled_walk'] = None
+            # Smooth Speed Hack (Wall Hack OFF): advance excess horizontal distance
+            # while raycasting ahead to stop at walls and raycasting down to follow
+            # terrain slopes cleanly without ever falling underground.
+            dx = vx * dt * (speed - 1.0)
+            dz = vz * dt * (speed - 1.0)
+            dist = math.hypot(dx, dz)
+            if dist < 1e-5:
                 return
-            last_w = st.get('last_scaled_walk')
-            if last_w is not None:
-                if abs(vx - last_w[0]) < 1e-2 and abs(vz - last_w[2]) < 1e-2:
-                    return
-            if callable(getattr(cc, 'setWalkDirection', None)):
-                inv = speed / 60.0
-                try:
-                    walk_obj.x = vx * inv
-                    walk_obj.y = 0.0
-                    walk_obj.z = vz * inv
-                    cc.setWalkDirection(walk_obj)
-                    st['last_scaled_walk'] = (vx * speed, 0.0, vz * speed)
-                    st['before'] = (px, py, pz)
-                    st['requested'] = (vx * speed, 0.0, vz * speed)
-                    st['readback'] = _pb_move_xyz(cc.getWalkDirection())
-                    st['writes'] += 1
-                except Exception as exc:
-                    st['error'] = 'setWalkDirection: %s' % exc
-            else:
-                target = (px + vx * dt * (speed - 1.0), py, pz + vz * dt * (speed - 1.0))
-                position.x, position.y, position.z = target
-                st['before'] = (px, py, pz)
-                st['requested'] = target
-                cc.position = position
-                st['readback'] = _pb_move_xyz(cc.position)
-                st['writes'] += 1
+            tx = px + dx
+            tz = pz + dz
+            wall_hit = _pb_move_ray(px, py + 0.9, pz, tx, py + 0.9, tz)
+            if wall_hit is not None:
+                hpt, hnrm, _ = wall_hit
+                if hnrm[1] < 0.55:
+                    ux, uz = dx / dist, dz / dist
+                    hx_dist = math.hypot(hpt[0] - px, hpt[2] - pz)
+                    safe_dist = max(0.0, hx_dist - 0.45)
+                    tx = px + ux * safe_dist
+                    tz = pz + uz * safe_dist
+            ty = py
+            gy = _pb_move_ground_y(tx, py, tz, up_range=2.5, down_range=6.0)
+            if gy is not None and -4.0 <= (gy - py) <= 2.2:
+                ty = gy
+            target = (tx, ty, tz)
+            position.x, position.y, position.z = target
+            st['before'] = (px, py, pz)
+            st['requested'] = target
+            cc.position = position
+            st['readback'] = _pb_move_xyz(cc.position)
+            st['writes'] += 1
     except Exception as exc:
         st['error'] = '%s: %s' % (type(exc).__name__, exc)
         _pb_move_restore()

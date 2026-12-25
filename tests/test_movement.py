@@ -65,15 +65,35 @@ class MovementTests(unittest.TestCase):
     def test_speed_adds_excess_without_changing_animation_or_input(self):
         self.cfg(4)
         self.tick()
-        # Speed-only uses native PhysX setWalkDirection (scaled / 60 * 60 = 4x) without teleporting position
-        self.assertAlmostEqual(self.cc.velocity.x, 24.0)
-        self.assertAlmostEqual(self.cc.velocity.z, 8.0)
-        self.assertEqual(self.cc.position.x, 10)
-        self.assertEqual(self.cc.position.y, 20)
-        # Next tick with unchanged scaled velocity must not compound to 96.0
         self.tick(.05)
-        self.assertAlmostEqual(self.cc.velocity.x, 24.0)
+        self.assertAlmostEqual(self.cc.position.x, 10.9)
+        self.assertAlmostEqual(self.cc.position.z, 30.3)
+        self.assertEqual(self.cc.position.y, 20)
+        self.assertEqual(self.cc.velocity.x, 6)
+        self.tick(.05)
+        self.assertAlmostEqual(self.cc.position.x, 11.8)
         self.assertEqual(self.animation_rates, [])
+
+    def test_speed_stops_at_wall_raycast_and_follows_slope(self):
+        math3d = types.ModuleType('math3d')
+        math3d.vector = lambda x, y, z: Vec(x, y, z)
+        sc = types.SimpleNamespace()
+        def fake_ray(start, end):
+            # Horizontal ray at chest height -> wall at x=10.5
+            if abs(start.y - end.y) < 0.01:
+                return (True, Vec(10.5, start.y, start.z), Vec(-1.0, 0.0, 0.0), 0.5, 0, None)
+            # Vertical downward ray -> uphill slope at y=21.2
+            return (True, Vec(start.x, 21.2, start.z), Vec(0.0, 1.0, 0.0), 0.2, 0, None)
+        sc.hit_by_ray = fake_ray
+        world = types.ModuleType('world')
+        world.get_active_scene = lambda: types.SimpleNamespace(scene_col=sc)
+        with patch.dict(sys.modules, {'math3d': math3d, 'world': world}):
+            self.cfg(4)
+            self.tick()
+            self.tick(.05)
+            # Clamped 0.45m before wall at x=10.5 (so x <= 10.1), and climbed slope to y=21.2
+            self.assertLessEqual(self.cc.position.x, 10.1)
+            self.assertAlmostEqual(self.cc.position.y, 21.2)
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
