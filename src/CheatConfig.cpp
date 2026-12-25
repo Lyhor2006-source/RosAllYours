@@ -67,6 +67,8 @@ std::string CheatConfig::serializeAimCfg(float screenW, float screenH, float sca
         ? std::clamp(flySpeed, 1.0f, 100.0f) : 0.0f;
     c[84] = flyEnabled && std::isfinite(flyVertical)
         ? std::clamp(flyVertical, -1.0f, 1.0f) : 0.0f;
+    c[85] = flyEnabled && std::isfinite(flyVerticalSpeed)
+        ? std::clamp(flyVerticalSpeed, 1.0f, 150.0f) : 0.0f;
     c[99] = 0.0;
 
     std::ostringstream oss;

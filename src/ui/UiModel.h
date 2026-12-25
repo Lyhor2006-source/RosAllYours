@@ -68,6 +68,7 @@ struct UiModel {
     bool flyEnabled = false;
     bool flyActive = false;
     float flySpeed = 12.0f;
+    float flyVerticalSpeed = 25.0f;
     float flyVertical = 0.0f;
     float flyHudX = -1.f;
     float flyHudY = -1.f;

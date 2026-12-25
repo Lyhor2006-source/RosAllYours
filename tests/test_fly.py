@@ -27,6 +27,8 @@ class FakeCharacter:
     def __init__(self, pos=(0.0, 10.0, 0.0)):
         self.position = FakeVec3(*pos)
         self.verticalVelocity = -9.0
+        self.filter = 0xFF
+        self.group = 2
         self._gravity = 9.8
         self._walk = FakeVec3(0.0, 0.0, 0.0)
 
@@ -56,25 +58,27 @@ class FlyScriptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cfg_path = Path(directory) / 'aim_cfg.txt'
 
-            def write_cfg(enabled, speed=20.0, vert=0.0, ts=None):
+            def write_cfg(enabled, speed=20.0, vert=0.0, vspeed=40.0, ts=None):
                 vals = [0.0] * 100
                 vals[42] = fake_now[0] if ts is None else ts
                 vals[82] = 1.0 if enabled else 0.0
                 vals[83] = float(speed) if enabled else 0.0
                 vals[84] = float(vert) if enabled else 0.0
+                vals[85] = float(vspeed) if enabled else 0.0
                 cfg_path.write_text(' '.join(str(v) for v in vals), encoding='ascii')
 
-            write_cfg(True, 20.0, 0.0)
+            write_cfg(True, 20.0, 0.0, 40.0)
             ns = {'_POSEIDON_DIR': directory}
             with patch.dict(sys.modules, {'BigWorld': bigworld}), \
                  patch('time.time', side_effect=lambda: fake_now[0]):
                 exec(compile(source, str(SCRIPT), 'exec'), ns, ns)
                 self.assertEqual(len(callbacks), 1)
 
-                # Initial tick acquires anchor and zeroes gravity + verticalVelocity
+                # Initial tick acquires anchor, zeroes gravity/verticalVelocity, and clears filter for underground
                 callbacks.pop(0)[1]()
                 self.assertAlmostEqual(cc.getGravity(), 0.0)
                 self.assertAlmostEqual(cc.verticalVelocity, 0.0)
+                self.assertEqual((cc.filter, cc.group), (0, 2))
                 self.assertAlmostEqual(cc.position.y, 10.0)
 
                 # Idle hover keeps exact altitude even if engine pulled y down
@@ -83,15 +87,15 @@ class FlyScriptTests(unittest.TestCase):
                 callbacks.pop(0)[1]()
                 self.assertAlmostEqual(cc.position.y, 10.0)
 
-                # Hold UP (+1.0) while stationary -> climbs +2.0 in 0.1s at speed 20
-                write_cfg(True, 20.0, 1.0)
+                # Hold UP (+1.0) at vspeed=40 -> climbs +4.0 in 0.1s
+                write_cfg(True, 20.0, 1.0, 40.0)
                 fake_now[0] += 0.1
                 callbacks.pop(0)[1]()
-                self.assertAlmostEqual(cc.position.y, 12.0, places=4)
+                self.assertAlmostEqual(cc.position.y, 14.0, places=4)
                 self.assertAlmostEqual(cc.position.z, 0.0, places=4)
 
-                # Hold DOWN (-1.0) while moving forward -> dives -2.0 and adds excess +1.4 on Z without pinning X/Z
-                write_cfg(True, 20.0, -1.0)
+                # Hold DOWN (-1.0) at vspeed=40 while moving -> dives -4.0 and adds excess +1.4 on Z
+                write_cfg(True, 20.0, -1.0, 40.0)
                 cc._walk = FakeVec3(0.0, 0.0, 6.0)
                 fake_now[0] += 0.1
                 callbacks.pop(0)[1]()
@@ -99,11 +103,12 @@ class FlyScriptTests(unittest.TestCase):
                 self.assertAlmostEqual(cc.position.z, 1.4, places=4)
                 self.assertAlmostEqual(cc.verticalVelocity, 0.0)
 
-                # Disable restores original gravity and keeps landing velocity 0
+                # Disable restores original gravity and collision filter
                 write_cfg(False)
                 fake_now[0] += 0.05
                 callbacks.pop(0)[1]()
         self.assertAlmostEqual(cc.getGravity(), 9.8)
+        self.assertEqual((cc.filter, cc.group), (0xFF, 2))
         self.assertAlmostEqual(cc.verticalVelocity, 0.0)
 
     def test_finds_character_inside_gameObject_cython_components_past_200_junk_dicts(self):
@@ -129,6 +134,7 @@ class FlyScriptTests(unittest.TestCase):
             vals[82] = 1.0
             vals[83] = 20.0
             vals[84] = 1.0
+            vals[85] = 20.0
             cfg_path.write_text(' '.join(str(v) for v in vals), encoding='ascii')
 
             ns = {'_POSEIDON_DIR': directory}
@@ -151,8 +157,8 @@ class FlyScriptTests(unittest.TestCase):
 #include <iostream>
 int main() {
     Poseidon::CheatConfig off, up, down;
-    up.flyEnabled = true; up.flySpeed = 25.0f; up.flyVertical = 1.0f;
-    down.flyEnabled = true; down.flySpeed = 15.0f; down.flyVertical = -1.0f;
+    up.flyEnabled = true; up.flySpeed = 25.0f; up.flyVertical = 1.0f; up.flyVerticalSpeed = 60.0f;
+    down.flyEnabled = true; down.flySpeed = 15.0f; down.flyVertical = -1.0f; down.flyVerticalSpeed = 90.0f;
     std::cout << off.serializeAimCfg(100.f, 100.f, 1.f, 1.f, 1234.0) << "\n";
     std::cout << up.serializeAimCfg(100.f, 100.f, 1.f, 1.f, 1234.0) << "\n";
     std::cout << down.serializeAimCfg(100.f, 100.f, 1.f, 1.f, 1234.0) << "\n";
@@ -173,9 +179,9 @@ int main() {
             )
             out = subprocess.check_output([str(exe)], text=True).strip().splitlines()
             off_v, up_v, dn_v = [line.split() for line in out]
-            self.assertEqual((float(off_v[82]), float(off_v[83]), float(off_v[84])), (0.0, 0.0, 0.0))
-            self.assertEqual((float(up_v[82]), float(up_v[83]), float(up_v[84])), (1.0, 25.0, 1.0))
-            self.assertEqual((float(dn_v[82]), float(dn_v[83]), float(dn_v[84])), (1.0, 15.0, -1.0))
+            self.assertEqual((float(off_v[82]), float(off_v[83]), float(off_v[84]), float(off_v[85])), (0.0, 0.0, 0.0, 0.0))
+            self.assertEqual((float(up_v[82]), float(up_v[83]), float(up_v[84]), float(up_v[85])), (1.0, 25.0, 1.0, 60.0))
+            self.assertEqual((float(dn_v[82]), float(dn_v[83]), float(dn_v[84]), float(dn_v[85])), (1.0, 15.0, -1.0, 90.0))
 
 
 if __name__ == '__main__':

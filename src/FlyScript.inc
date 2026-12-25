@@ -35,11 +35,11 @@ def _pb_fly_read_cfg():
             vals = f.read().split()
         if len(vals) < 84:
             st['config_status'] = 'short-or-stale'
-            return (False, 12.0, 0.0)
+            return (False, 12.0, 0.0, 25.0)
         age = time.time() - float(vals[42])
         if not (0.0 <= age <= 5.0):
             st['config_status'] = 'short-or-stale'
-            return (False, 12.0, 0.0)
+            return (False, 12.0, 0.0, 25.0)
         enabled = float(vals[82]) >= 0.5
         speed = float(vals[83])
         if math.isnan(speed) or math.isinf(speed) or speed <= 0.0:
@@ -47,11 +47,14 @@ def _pb_fly_read_cfg():
         vert = float(vals[84]) if len(vals) >= 85 else 0.0
         if math.isnan(vert) or math.isinf(vert):
             vert = 0.0
+        vspeed = float(vals[85]) if len(vals) >= 86 else 25.0
+        if math.isnan(vspeed) or math.isinf(vspeed) or vspeed <= 0.0:
+            vspeed = 25.0
         st['config_status'] = 'fresh'
-        return (enabled, max(1.0, min(100.0, speed)), max(-1.0, min(1.0, vert)))
+        return (enabled, max(1.0, min(100.0, speed)), max(-1.0, min(1.0, vert)), max(1.0, min(150.0, vspeed)))
     except Exception as exc:
         st['config_status'] = 'read-error: %s' % exc
-        return (False, 12.0, 0.0)
+        return (False, 12.0, 0.0, 25.0)
 
 
 _PB_FLY_SKIP_SUBSTRS = (
@@ -170,6 +173,13 @@ def _pb_fly_restore():
     st = _PB_FLY_STATE
     cc = st['cc']
     if cc is not None:
+        saved_col = st.setdefault('saved_col', {})
+        for name, val in list(saved_col.items()):
+            try:
+                setattr(cc, name, val)
+            except Exception:
+                pass
+            saved_col.pop(name, None)
         if st['orig_gravity'] is not None and callable(getattr(cc, 'setGravity', None)):
             try:
                 cc.setGravity(st['orig_gravity'])
@@ -255,7 +265,7 @@ def _pb_fly_fast_resolve(player, path):
 def _pb_fly_tick():
     st = _PB_FLY_STATE
     st['ticks'] = st.get('ticks', 0) + 1
-    enabled, speed, vert = _pb_fly_read_cfg()
+    enabled, speed, vert, vspeed = _pb_fly_read_cfg()
     now = time.time()
     previous = st['last_tick']
     st['last_tick'] = now
@@ -263,7 +273,7 @@ def _pb_fly_tick():
     try:
         player = BigWorld.player()
         if not enabled:
-            if st['was_active'] or st['orig_gravity'] is not None or st['anchor'] is not None:
+            if st['was_active'] or st['orig_gravity'] is not None or st['anchor'] is not None or st.get('saved_col'):
                 _pb_fly_restore()
             if player is not st['owner']:
                 st.update(owner=player, cc=None, path='', last_lookup=0.0)
@@ -298,6 +308,27 @@ def _pb_fly_tick():
             except Exception:
                 pass
 
+        # Clear collision filter (keeping group != 0 so bit 16 stays set) so pressing
+        # DOWN descends cleanly underground and UP ascends right back through floors/terrain.
+        saved_col = st.setdefault('saved_col', {})
+        if hasattr(cc, 'filter'):
+            try:
+                if 'filter' not in saved_col:
+                    saved_col['filter'] = getattr(cc, 'filter')
+                if getattr(cc, 'filter') != 0:
+                    setattr(cc, 'filter', 0)
+            except Exception:
+                pass
+        if hasattr(cc, 'group'):
+            try:
+                cur_grp = getattr(cc, 'group')
+                if cur_grp == 0:
+                    if 'group' not in saved_col:
+                        saved_col['group'] = cur_grp
+                    setattr(cc, 'group', 1)
+            except Exception:
+                pass
+
         position = cc.position
         px, py, pz = _pb_fly_xyz(position)
         if st['anchor'] is None:
@@ -307,13 +338,12 @@ def _pb_fly_tick():
         vx, vy, vz = _pb_fly_xyz(cc.getWalkDirection())
         st['velocity'] = (vx, vy, vz)
         horiz = math.hypot(vx, vz)
-        step = speed * dt if dt > 0.0 else 0.0
         # Never pin X/Z to a stale anchor: preserve live horizontal motion from the game
         # and only add excess horizontal boost when Fly Speed exceeds current walk speed.
         extra = max(0.0, speed - horiz) * dt if (horiz > 1e-3 and dt > 0.0) else 0.0
         dx = (vx / horiz) * extra if extra > 0.0 else 0.0
         dz = (vz / horiz) * extra if extra > 0.0 else 0.0
-        dy = vert * step if (abs(vert) > 1e-3 and step > 0.0) else 0.0
+        dy = vert * vspeed * dt if (abs(vert) > 1e-3 and dt > 0.0) else 0.0
         target = (px + dx, ay + dy, pz + dz)
 
         position.x, position.y, position.z = target

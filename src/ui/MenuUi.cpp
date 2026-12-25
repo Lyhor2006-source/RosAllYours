@@ -272,7 +272,7 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     const bool showFlySlider = m.flyEnabled;
     const float movH = kPanelPad * 2.f + kHeadingH + kToggleH * 4.f +
                        (showSpeedSlider ? kSliderH : 0.f) +
-                       (showFlySlider ? kSliderH : 0.f) + 42.f;
+                       (showFlySlider ? kSliderH * 2.f : 0.f) + 42.f;
     SectionPanel(dl, colX, yr, colW, movH, "MOVEMENT");
     float mry = yr + kPanelPad + kHeadingH;
     ToggleLine(dl, "speed_hack_enabled", rrx, mry, rrw, kToggleH, "Speed Hack", &m.speedHackEnabled);
@@ -294,6 +294,9 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     if (showFlySlider) {
         std::snprintf(v, sizeof v, "%.0f", m.flySpeed);
         SliderLine(dl, "fly_speed", rrx, mry, rrw, kSliderH, "Fly Speed", v, &m.flySpeed, 1.0f, 100.0f, 1.0f);
+        mry += kSliderH;
+        std::snprintf(v, sizeof v, "%.0f", m.flyVerticalSpeed);
+        SliderLine(dl, "fly_vertical_speed", rrx, mry, rrw, kSliderH, "Up/Down Speed", v, &m.flyVerticalSpeed, 1.0f, 150.0f, 1.0f);
         mry += kSliderH;
     }
     mry += 6.f;
@@ -830,6 +833,7 @@ void SyncModelToCheatConfig(const UiModel& m) {
     const bool flyOn = m.flyEnabled && m.flyActive;
     cfg.flyEnabled = flyOn;
     cfg.flySpeed = m.flySpeed;
+    cfg.flyVerticalSpeed = m.flyVerticalSpeed;
     cfg.flyVertical = flyOn ? m.flyVertical : 0.0f;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));

@@ -431,6 +431,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
         float gunScale;
         float speedHackScale;
         float flySpeed;
+        float flyVerticalSpeed;
         float flyVertical;
         float espRange;
         float screenW, screenH, scaleX, scaleY;
@@ -474,6 +475,7 @@ void PythonBridge::WriteAimConfig(const CheatConfig& cfg, float screenW, float s
     sig.noFallDamageEnabled = cfg.noFallDamageEnabled;
     sig.flyEnabled = cfg.flyEnabled;
     sig.flySpeed = cfg.flySpeed;
+    sig.flyVerticalSpeed = cfg.flyVerticalSpeed;
     sig.flyVertical = cfg.flyVertical;
     sig.hitEffectMode = cfg.hitEffectMode;
     sig.gunScaleEnabled = cfg.gunScaleEnabled;

@@ -59,6 +59,7 @@ struct CheatConfig {
     bool noFallDamageEnabled = false;
     bool flyEnabled = false;
     float flySpeed = 12.0f;
+    float flyVerticalSpeed = 25.0f;
     float flyVertical = 0.0f; // -1=Down, 0=Hover, +1=Up (driven by floating Fly HUD)
     int hitEffectMode = 0; // 0=Default Red, 1..12=Real 3D BulletSfxDict presets
     int espBoxStyle = static_cast<int>(BoxStyle::CornerBox);
