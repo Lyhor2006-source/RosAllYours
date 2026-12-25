@@ -77,6 +77,7 @@ void SaveUiPreferences(const UiModel& m) {
             @"espEdgeArrows": @(m.espEdgeArrows),
             @"espEnemyCount": @(m.espEnemyCount),
             @"espSpectatorCount": @(m.espSpectatorCount),
+            @"showFlyIcon": @(m.showFlyIcon),
             @"spectatorX": @(m.spectatorX),
             @"spectatorY": @(m.spectatorY),
             @"flyHudX": @(m.flyHudX),
@@ -147,6 +148,7 @@ bool LoadUiPreferences(UiModel& m) {
         readBool(@"espEdgeArrows", m.espEdgeArrows);
         readBool(@"espEnemyCount", m.espEnemyCount);
         readBool(@"espSpectatorCount", m.espSpectatorCount);
+        readBool(@"showFlyIcon", m.showFlyIcon);
         readFloat(@"spectatorX", m.spectatorX);
         readFloat(@"spectatorY", m.spectatorY);
         readFloat(@"flyHudX", m.flyHudX);
@@ -418,7 +420,7 @@ static void InstallTouchHook(void) {
 
 - (void)setFlyHoldDirection:(int)dir {
     _flyHoldDir = dir;
-    const bool flyOn = gPoseidonModel.flyEnabled && gPoseidonModel.flyActive;
+    const bool flyOn = gPoseidonModel.flyEnabled;
     const float v = (flyOn && dir > 0) ? 1.0f : ((flyOn && dir < 0) ? -1.0f : 0.0f);
     gPoseidonModel.flyVertical = v;
     Poseidon::GetConfig().flyEnabled = flyOn;
@@ -448,7 +450,7 @@ static void InstallTouchHook(void) {
 }
 
 - (void)refreshFlyToggleAppearance {
-    const BOOL on = (gPoseidonModel.flyEnabled && gPoseidonModel.flyActive) ? YES : NO;
+    const BOOL on = gPoseidonModel.flyEnabled ? YES : NO;
     if (_flyToggleBtn) {
         _flyToggleBtn.backgroundColor = on
             ? [UIColor colorWithRed:0.15 green:0.09 blue:0.25 alpha:0.94]
@@ -475,7 +477,7 @@ static void InstallTouchHook(void) {
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     const bool onCounter = gPoseidonModel.espSpectatorCount && CGRectContainsPoint(_spectatorRect, point);
-    const bool onFly = gPoseidonModel.flyEnabled && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    const bool onFly = gPoseidonModel.showFlyIcon && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
     return (gPoseidonModel.menuOpen || onCounter || onFly) ? self : nil;
 }
 
@@ -484,7 +486,7 @@ static void InstallTouchHook(void) {
     UITouch* t = touches.anyObject;
     if (!t) return;
     CGPoint point = [t locationInView:self];
-    const BOOL onFly = gPoseidonModel.flyEnabled && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    const BOOL onFly = gPoseidonModel.showFlyIcon && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
     if (onFly) {
         _activeTouch = t;
         _touchStart = point;
@@ -495,10 +497,10 @@ static void InstallTouchHook(void) {
         if (_flyTouchOnToggle) {
             _draggingFlyHud = YES;
             _flyHudDragOrigin = _flyHudRect.origin;
-        } else if (gPoseidonModel.flyActive && CGRectContainsPoint(_flyUpRect, point)) {
+        } else if (gPoseidonModel.flyEnabled && CGRectContainsPoint(_flyUpRect, point)) {
             _draggingFlyHud = NO;
             [self setFlyHoldDirection:1];
-        } else if (gPoseidonModel.flyActive && CGRectContainsPoint(_flyDownRect, point)) {
+        } else if (gPoseidonModel.flyEnabled && CGRectContainsPoint(_flyDownRect, point)) {
             _draggingFlyHud = NO;
             [self setFlyHoldDirection:-1];
         } else {
@@ -589,9 +591,10 @@ static void InstallTouchHook(void) {
         _flyTouchOnToggle = NO;
         _flyMovedSinceDown = NO;
         if (wasTapOnToggle) {
-            gPoseidonModel.flyActive = !gPoseidonModel.flyActive;
+            gPoseidonModel.flyEnabled = !gPoseidonModel.flyEnabled;
             [self setFlyHoldDirection:0];
             [self refreshFlyToggleAppearance];
+            ui::SyncConfig(gPoseidonModel);
         } else {
             [self setFlyHoldDirection:0];
             if (wasDragging) ui::SaveUiPreferences(gPoseidonModel);
@@ -707,7 +710,7 @@ static void InstallTouchHook(void) {
     const CGFloat rockerW = 44.f;
     const CGFloat rockerH = 104.f;
     const CGFloat gap = 8.f;
-    const BOOL showArrows = gPoseidonModel.flyActive ? YES : NO;
+    const BOOL showArrows = gPoseidonModel.flyEnabled ? YES : NO;
     const CGFloat hudW = orbD;
     const CGFloat hudH = showArrows ? (orbD + gap + rockerH) : orbD;
     const CGFloat rockerX = (hudW - rockerW) * 0.5f;
@@ -887,7 +890,7 @@ static void InstallTouchHook(void) {
         const bool wantCounter = authorized && gPoseidonModel.espSpectatorCount &&
                                  (specCount > 0 || gPoseidonModel.menuOpen);
         [self updateSpectatorCounter:wantCounter count:specCount];
-        const bool wantFlyHud = authorized && gPoseidonModel.flyEnabled;
+        const bool wantFlyHud = authorized && gPoseidonModel.showFlyIcon;
         [self updateFlyHud:wantFlyHud];
         const bool wantOverlayDraw = gPoseidonModel.menuOpen || (authorized && (hasDrawableEsp || hasLoot || wantFov));
         if (!wantOverlayDraw && _clearedIdle) {

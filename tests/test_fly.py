@@ -109,7 +109,7 @@ class FlyScriptTests(unittest.TestCase):
                 callbacks.pop(0)[1]()
         self.assertAlmostEqual(cc.getGravity(), 9.8)
         self.assertEqual((cc.filter, cc.group), (0xFF, 2))
-        self.assertAlmostEqual(cc.verticalVelocity, 0.0)
+        self.assertAlmostEqual(cc.verticalVelocity, -2.0)
 
     def test_finds_character_inside_gameObject_cython_components_past_200_junk_dicts(self):
         source = _load_script_source()

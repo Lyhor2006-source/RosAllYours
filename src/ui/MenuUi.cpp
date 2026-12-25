@@ -287,7 +287,6 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     ToggleLine(dl, "no_fall_damage_enabled", rrx, mry, rrw, kToggleH, "No Fall Damage", &m.noFallDamageEnabled);
     mry += kToggleH;
     if (ToggleLine(dl, "fly_enabled", rrx, mry, rrw, kToggleH, "Fly", &m.flyEnabled)) {
-        m.flyActive = m.flyEnabled;
         if (!m.flyEnabled) m.flyVertical = 0.0f;
     }
     mry += kToggleH;
@@ -633,13 +632,15 @@ float SectionPreferences(ImDrawList* dl, UiModel& m, float x, float y, float w) 
 
     const float btnH = 36.f;
     const float msgH = showMsg ? (FontHeight(GetFonts().caption) + 6.f) : 0.f;
-    const float h = kPanelPad * 2.f + kHeadingH + 2.f * kToggleH + 10.f + btnH + 4.f + msgH;
+    const float h = kPanelPad * 2.f + kHeadingH + 3.f * kToggleH + 10.f + btnH + 4.f + msgH;
     SectionPanel(dl, x, y, w, h, "PREFERENCES");
     const float rx = x + kPanelPad, rw = w - kPanelPad * 2.f;
     float ry = y + kPanelPad + kHeadingH;
     ToggleLine(dl, "pref_hide_rec", rx, ry, rw, kToggleH, "Hide Overlay in Recordings", &m.hideInRecordings);
     ry += kToggleH;
     ToggleLine(dl, "pref_spectator_count", rx, ry, rw, kToggleH, "Spectator Counter", &m.espSpectatorCount);
+    ry += kToggleH;
+    ToggleLine(dl, "pref_fly_icon", rx, ry, rw, kToggleH, "Floating Fly Icon", &m.showFlyIcon);
     ry += kToggleH;
     RowDivider(dl, rx, ry, rw);
     ry += 10.f;
@@ -830,11 +831,10 @@ void SyncModelToCheatConfig(const UiModel& m) {
     cfg.speedHackScale = m.speedHackScale;
     cfg.wallWalkEnabled = m.wallWalkEnabled;
     cfg.noFallDamageEnabled = m.noFallDamageEnabled;
-    const bool flyOn = m.flyEnabled && m.flyActive;
-    cfg.flyEnabled = flyOn;
+    cfg.flyEnabled = m.flyEnabled;
     cfg.flySpeed = m.flySpeed;
     cfg.flyVerticalSpeed = m.flyVerticalSpeed;
-    cfg.flyVertical = flyOn ? m.flyVertical : 0.0f;
+    cfg.flyVertical = m.flyEnabled ? m.flyVertical : 0.0f;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));
         const int idx = std::clamp(m.hitEffectMode, 0, kHitEffectIdCount - 1);

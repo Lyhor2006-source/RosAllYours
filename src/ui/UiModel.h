@@ -66,7 +66,6 @@ struct UiModel {
     bool wallWalkEnabled = false;
     bool noFallDamageEnabled = false;
     bool flyEnabled = false;
-    bool flyActive = false;
     float flySpeed = 12.0f;
     float flyVerticalSpeed = 25.0f;
     float flyVertical = 0.0f;
@@ -95,6 +94,7 @@ struct UiModel {
 
     // --- Settings tab ---
     bool espSpectatorCount = true;
+    bool showFlyIcon = true;
     float spectatorX = -1.f;
     float spectatorY = -1.f;
     bool screenCrosshair = false;

@@ -180,14 +180,16 @@ def _pb_fly_restore():
             except Exception:
                 pass
             saved_col.pop(name, None)
-        if st['orig_gravity'] is not None and callable(getattr(cc, 'setGravity', None)):
+        if (st['was_active'] or st['orig_gravity'] is not None) and callable(getattr(cc, 'setGravity', None)):
             try:
-                cc.setGravity(st['orig_gravity'])
+                restore_g = st['orig_gravity'] if (st['orig_gravity'] is not None and st['orig_gravity'] > 0.1) else 20.0
+                cc.setGravity(restore_g)
             except Exception as exc:
                 st['error'] = 'restore gravity: %s' % exc
         if st['was_active'] and hasattr(cc, 'verticalVelocity'):
             try:
-                cc.verticalVelocity = 0.0
+                # Give a small downward velocity so PhysX immediately resumes falling to ground
+                cc.verticalVelocity = -2.0
             except Exception:
                 pass
     st['orig_gravity'] = None
@@ -303,7 +305,8 @@ def _pb_fly_tick():
 
         if st['orig_gravity'] is None and callable(getattr(cc, 'getGravity', None)) and callable(getattr(cc, 'setGravity', None)):
             try:
-                st['orig_gravity'] = float(cc.getGravity())
+                cur_g = float(cc.getGravity())
+                st['orig_gravity'] = cur_g if cur_g > 0.1 else 20.0
                 cc.setGravity(0.0)
             except Exception:
                 pass
