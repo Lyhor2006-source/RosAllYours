@@ -103,8 +103,43 @@ class FlyScriptTests(unittest.TestCase):
                 write_cfg(False)
                 fake_now[0] += 0.05
                 callbacks.pop(0)[1]()
-                self.assertAlmostEqual(cc.getGravity(), 9.8)
-                self.assertAlmostEqual(cc.verticalVelocity, 0.0)
+        self.assertAlmostEqual(cc.getGravity(), 9.8)
+        self.assertAlmostEqual(cc.verticalVelocity, 0.0)
+
+    def test_finds_character_inside_gameObject_cython_components_past_200_junk_dicts(self):
+        source = _load_script_source()
+        callbacks = []
+        bigworld = types.ModuleType('BigWorld')
+        bigworld.callback = lambda delay, fn: callbacks.append((delay, fn))
+
+        cc = FakeCharacter(pos=(0.0, 10.0, 0.0))
+        comp = types.SimpleNamespace(____character__=cc)
+        go = types.SimpleNamespace(____components__=[comp])
+        player = types.SimpleNamespace(gameObject=go)
+        for i in range(220):
+            setattr(player, f'credit_dict_{i}', {'k': i})
+            setattr(player, f'itemPackage_{i}', types.SimpleNamespace(ownerID=i))
+        bigworld.player = lambda: player
+
+        fake_now = [2000.0]
+        with tempfile.TemporaryDirectory() as directory:
+            cfg_path = Path(directory) / 'aim_cfg.txt'
+            vals = [0.0] * 100
+            vals[42] = fake_now[0]
+            vals[82] = 1.0
+            vals[83] = 20.0
+            vals[84] = 1.0
+            cfg_path.write_text(' '.join(str(v) for v in vals), encoding='ascii')
+
+            ns = {'_POSEIDON_DIR': directory}
+            with patch.dict(sys.modules, {'BigWorld': bigworld}), \
+                 patch('time.time', side_effect=lambda: fake_now[0]):
+                exec(compile(source, str(SCRIPT), 'exec'), ns, ns)
+                callbacks.pop(0)[1]()
+                fake_now[0] += 0.1
+                callbacks.pop(0)[1]()
+                self.assertEqual(ns['_PB_FLY_STATE']['cc'], cc)
+                self.assertAlmostEqual(cc.position.y, 12.0, places=4)
 
     def test_cheat_config_serializes_fly_82_83_84_and_raw_string_syntax(self):
         text = SCRIPT.read_text(encoding='utf-8')

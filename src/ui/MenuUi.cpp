@@ -286,7 +286,10 @@ float DrawMemoryPage(ImDrawList* dl, UiModel& m, float ox, float oy, float cw) {
     mry += kToggleH;
     ToggleLine(dl, "no_fall_damage_enabled", rrx, mry, rrw, kToggleH, "No Fall Damage", &m.noFallDamageEnabled);
     mry += kToggleH;
-    ToggleLine(dl, "fly_enabled", rrx, mry, rrw, kToggleH, "Fly", &m.flyEnabled);
+    if (ToggleLine(dl, "fly_enabled", rrx, mry, rrw, kToggleH, "Fly", &m.flyEnabled)) {
+        m.flyActive = m.flyEnabled;
+        if (!m.flyEnabled) m.flyVertical = 0.0f;
+    }
     mry += kToggleH;
     if (showFlySlider) {
         std::snprintf(v, sizeof v, "%.0f", m.flySpeed);
@@ -824,9 +827,10 @@ void SyncModelToCheatConfig(const UiModel& m) {
     cfg.speedHackScale = m.speedHackScale;
     cfg.wallWalkEnabled = m.wallWalkEnabled;
     cfg.noFallDamageEnabled = m.noFallDamageEnabled;
-    cfg.flyEnabled = m.flyEnabled;
+    const bool flyOn = m.flyEnabled && m.flyActive;
+    cfg.flyEnabled = flyOn;
     cfg.flySpeed = m.flySpeed;
-    cfg.flyVertical = m.flyEnabled ? m.flyVertical : 0.0f;
+    cfg.flyVertical = flyOn ? m.flyVertical : 0.0f;
     {
         constexpr int kHitEffectIdCount = static_cast<int>(sizeof(UiModel::kHitEffectIds) / sizeof(UiModel::kHitEffectIds[0]));
         const int idx = std::clamp(m.hitEffectMode, 0, kHitEffectIdCount - 1);

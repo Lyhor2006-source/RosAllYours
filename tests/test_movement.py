@@ -173,7 +173,7 @@ class MovementTests(unittest.TestCase):
         self.cfg(2, True)
         self.tick()
         data = json.loads((self.directory / 'movement-state.json').read_text())
-        self.assertEqual(data['revision'], 'training-probe-3')
+        self.assertEqual(data['revision'], 'training-probe-4')
         self.assertEqual(data['config_status'], 'fresh')
         self.assertEqual(data['player_type'], 'NativePlayer')
         self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))

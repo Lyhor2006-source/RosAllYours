@@ -54,15 +54,36 @@ def _pb_fly_read_cfg():
         return (False, 12.0, 0.0)
 
 
+_PB_FLY_SKIP_SUBSTRS = (
+    'package', 'credit', 'currency', 'task', 'guide', 'layout', 'deviceinfo',
+    'legion', 'mission', 'costume', 'repertory', 'temporary', 'touched',
+    'achievement', 'mail', 'friend', 'chat', 'shop', 'mall', 'rank', 'season',
+    'badge', 'title', 'emote', 'avatar_info', 'voice', 'audio',
+)
+
+
+def _pb_fly_is_junk(name, obj):
+    tname = type(obj).__name__.lower()
+    if tname in ('int', 'long', 'float', 'str', 'unicode', 'bytes', 'bool', 'nonetype'):
+        return True
+    if 'package' in tname or 'arraydatainstance' in tname:
+        return True
+    lname = name.lower()
+    return any(s in lname for s in _PB_FLY_SKIP_SUBSTRS)
+
+
 def _pb_fly_get_char_ctrl(player):
-    # Native descriptors and component containers are absent from vars/slots.
-    # Keep the search rooted at the local player; never search global entities.
     st = _PB_FLY_STATE
     st['lookup_trace'] = []
-    queue = [(player, 'player', 0)]
+    priority = []
+    normal = []
+    go = getattr(player, 'gameObject', None)
+    if go is not None:
+        priority.append((go, 'player.gameObject', 1))
+    normal.append((player, 'player', 0))
     visited = set()
-    while queue and len(visited) < 192:
-        obj, path, depth = queue.pop(0)
+    while (priority or normal) and len(visited) < 256:
+        obj, path, depth = priority.pop(0) if priority else normal.pop(0)
         if obj is None or id(obj) in visited:
             continue
         visited.add(id(obj))
@@ -73,48 +94,75 @@ def _pb_fly_get_char_ctrl(player):
                 return obj
         except Exception:
             continue
-        if depth >= 6:
+        if depth >= 7:
             continue
-        names = list(_PB_FLY_ATTRS)
-        try:
-            names.extend(vars(obj).keys())
-        except Exception:
-            pass
-        try:
-            names.extend(name for name in dir(obj) if any(tag in name.lower()
-                for tag in ('phys', 'char', 'motor', 'movement', 'component', 'controller', 'gameobject',
-                            'transform', 'collider', 'provider', 'body', 'rigid', 'move', 'ctrl')))
-        except Exception:
-            pass
-        try:
-            for cls in type(obj).__mro__:
-                slots = getattr(cls, '__slots__', ())
-                names.extend((slots,) if isinstance(slots, str) else slots)
-        except Exception:
-            pass
         children = []
         if isinstance(obj, dict):
             children = [(str(key), value) for key, value in list(obj.items())[:64]]
-        elif isinstance(obj, (list, tuple)):
-            children = [(str(index), value) for index, value in enumerate(obj[:64])]
+        elif isinstance(obj, (list, tuple, set)):
+            children = [(str(index), value) for index, value in enumerate(list(obj)[:64])]
         else:
+            names = [
+                '____components__', '____componentMap__', '____singletonComponents__',
+                'transform', 'entityBehaviour', 'collider',
+                '____provider__', '____character__', '____collider__', '____cc__',
+                '_cc', '_charCtrl', 'charCtrl', '_char_ctrl', 'char_ctrl',
+                'cc', 'character', '_character', 'characterController', '_characterController',
+                'motor', '_motor', 'physics', '_physics', 'phys', '_phys',
+                'controller', '_controller', '_char', '_provider', 'provider',
+                '_characterObject', 'characterObject', 'gameObject',
+                'components', 'componentList', 'comp_list',
+            ]
+            try:
+                for name in dir(obj):
+                    if name.startswith('__') and not name.startswith('____'):
+                        continue
+                    low = name.lower()
+                    if any(tag in low for tag in (
+                        'phys', 'char', 'motor', 'move', 'component', 'controller',
+                        'gameobject', 'transform', 'collider', 'provider', 'body',
+                        'rigid', 'ctrl', 'cc', 'behav', 'walk',
+                    )):
+                        names.append(name)
+            except Exception:
+                pass
+            if path != 'player':
+                try:
+                    names.extend(vars(obj).keys())
+                except Exception:
+                    pass
+            try:
+                for cls in type(obj).__mro__:
+                    slots = getattr(cls, '__slots__', ())
+                    names.extend((slots,) if isinstance(slots, str) else slots)
+            except Exception:
+                pass
             seen_names = set()
             for name in names[:256]:
-                if name in seen_names or name in ('entities', 'space', 'target', 'parent'):
+                if name in seen_names or name in ('entities', 'space', 'target', 'parent', 'entity'):
                     continue
                 seen_names.add(name)
                 try:
-                    children.append((name, getattr(obj, name, None)))
+                    val = getattr(obj, name, None)
                 except Exception:
-                    pass
+                    continue
+                if val is None or callable(val):
+                    continue
+                if _pb_fly_is_junk(name, val):
+                    continue
+                children.append((name, val))
         if len(st['lookup_trace']) < 32:
             st['lookup_trace'].append(dict(path=path, type=type(obj).__name__,
-                members=[name for name, child in children][:48]))
+                members=[name for name, _ in children][:48]))
+        is_high = ('gameObject' in path or 'component' in path.lower() or
+                   'transform' in path.lower() or 'char' in path.lower() or
+                   'cc' in path.lower() or 'behav' in path.lower())
+        target_q = priority if is_high else normal
         for name, child in children:
-            if (child is not None and not callable(child) and
-                    not isinstance(child, (int, float, str, bytes, bool))):
-                if len(queue) < 256:
-                    queue.append((child, path + '.' + name, depth + 1))
+            if child is None or callable(child) or _pb_fly_is_junk(name, child):
+                continue
+            if len(priority) + len(normal) < 384:
+                target_q.append((child, path + '.' + name, depth + 1))
     st['path'] = ''
     return None
 
@@ -168,7 +216,7 @@ def _pb_fly_diag(enabled, speed, vert):
             position_writes=st['writes'],
             error=st['error'],
         )
-        data.update(revision='training-probe-3', player_type=type(owner).__name__,
+        data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
