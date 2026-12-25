@@ -169,7 +169,7 @@ def _pb_move_get_char_ctrl(player):
     st['path'] = ''
     return None
 
-def _pb_move_ray(sx, sy, sz, ex, ey, ez):
+def _pb_move_ray(sx, sy, sz, ex, ey, ez, exclude_group=0):
     try:
         import math3d
         sc = None
@@ -187,22 +187,32 @@ def _pb_move_ray(sx, sy, sz, ex, ey, ez):
         hit_fn = getattr(sc, 'hit_by_ray', None)
         if not callable(hit_fn):
             return None
-        res = hit_fn(math3d.vector(sx, sy, sz), math3d.vector(ex, ey, ez))
+        start_v = math3d.vector(sx, sy, sz)
+        end_v = math3d.vector(ex, ey, ez)
+        try:
+            if exclude_group:
+                res = hit_fn(start_v, end_v, 0, int(exclude_group), 0)
+            else:
+                res = hit_fn(start_v, end_v)
+        except TypeError:
+            res = hit_fn(start_v, end_v)
         if res and res[0] and res[1] is not None:
             pt = _pb_move_xyz(res[1])
             nrm = _pb_move_xyz(res[2]) if (len(res) > 2 and res[2] is not None) else (0.0, 1.0, 0.0)
             frac = float(res[3]) if (len(res) > 3 and res[3] is not None) else 1.0
+            if frac < 0.02:
+                return None
             return (pt, nrm, frac)
     except Exception:
         pass
     return None
 
 
-def _pb_move_ground_y(tx, ref_y, tz, up_range=4.0, down_range=12.0):
-    hit = _pb_move_ray(tx, ref_y + up_range, tz, tx, ref_y - down_range, tz)
+def _pb_move_ground_y(tx, ref_y, tz, up_range=0.65, down_range=3.0, exclude_group=0):
+    hit = _pb_move_ray(tx, ref_y + up_range, tz, tx, ref_y - down_range, tz, exclude_group=exclude_group)
     if hit is not None:
         pt, nrm, _ = hit
-        if nrm[1] >= 0.55:
+        if nrm[1] >= 0.65 and (ref_y - down_range) <= pt[1] <= (ref_y + 0.45):
             return pt[1]
     return None
 
@@ -353,7 +363,8 @@ def _pb_move_tick():
             if fly_on:
                 ty = py
             else:
-                gy = _pb_move_ground_y(tx, max(ay, py), tz, up_range=8.0, down_range=12.0)
+                excl = st['saved'].get('group', getattr(cc, 'group', 0))
+                gy = _pb_move_ground_y(tx, ay, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
                 if gy is not None:
                     ty = gy
                 else:
@@ -379,7 +390,8 @@ def _pb_move_tick():
                 return
             tx = px + dx
             tz = pz + dz
-            wall_hit = _pb_move_ray(px, py + 0.9, pz, tx, py + 0.9, tz)
+            excl = getattr(cc, 'group', 0)
+            wall_hit = _pb_move_ray(px, py + 0.9, pz, tx, py + 0.9, tz, exclude_group=excl)
             if wall_hit is not None:
                 hpt, hnrm, _ = wall_hit
                 if hnrm[1] < 0.55:
@@ -389,8 +401,8 @@ def _pb_move_tick():
                     tx = px + ux * safe_dist
                     tz = pz + uz * safe_dist
             ty = py
-            gy = _pb_move_ground_y(tx, py, tz, up_range=2.5, down_range=6.0)
-            if gy is not None and -4.0 <= (gy - py) <= 2.2:
+            gy = _pb_move_ground_y(tx, py, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
+            if gy is not None:
                 ty = gy
             target = (tx, ty, tz)
             position.x, position.y, position.z = target

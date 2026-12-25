@@ -82,8 +82,8 @@ class MovementTests(unittest.TestCase):
             # Horizontal ray at chest height -> wall at x=10.5
             if abs(start.y - end.y) < 0.01:
                 return (True, Vec(10.5, start.y, start.z), Vec(-1.0, 0.0, 0.0), 0.5, 0, None)
-            # Vertical downward ray -> uphill slope at y=21.2
-            return (True, Vec(start.x, 21.2, start.z), Vec(0.0, 1.0, 0.0), 0.2, 0, None)
+            # Vertical downward ray -> uphill slope at y=20.3 (within 0.45m step-up)
+            return (True, Vec(start.x, 20.3, start.z), Vec(0.0, 1.0, 0.0), 0.2, 0, None)
         sc.hit_by_ray = fake_ray
         world = types.ModuleType('world')
         world.get_active_scene = lambda: types.SimpleNamespace(scene_col=sc)
@@ -91,9 +91,9 @@ class MovementTests(unittest.TestCase):
             self.cfg(4)
             self.tick()
             self.tick(.05)
-            # Clamped 0.45m before wall at x=10.5 (so x <= 10.1), and climbed slope to y=21.2
+            # Clamped 0.45m before wall at x=10.5 (so x <= 10.1), and climbed slope to y=20.3
             self.assertLessEqual(self.cc.position.x, 10.1)
-            self.assertAlmostEqual(self.cc.position.y, 21.2)
+            self.assertAlmostEqual(self.cc.position.y, 20.3)
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
