@@ -62,27 +62,40 @@ def _pb_nfd_read_cfg():
         return False
 
 
-def _pb_nfd_get_char_ctrl(player):
+def _pb_nfd_get_move_unit_and_cc(player):
+    if player is None:
+        return (None, None)
+    go = getattr(player, 'gameObject', None)
+    if go is not None:
+        comp_map = getattr(go, '____componentMap__', None)
+        if isinstance(comp_map, dict):
+            mu = comp_map.get('MoveUnit')
+            if mu is not None:
+                cc = getattr(mu, 'character', None)
+                if cc is not None:
+                    return (mu, cc)
+        comps = getattr(go, '____components__', None)
+        if isinstance(comps, (list, tuple)):
+            for comp in comps:
+                cc = getattr(comp, 'character', None)
+                if cc is not None and (hasattr(cc, 'verticalVelocity') or hasattr(cc, 'setFallSpeed')):
+                    return (comp, cc)
     for attr in ('char_ctrl', 'character_controller', '_char_ctrl',
                  'charCtrl', '_charCtrl', 'character', 'cc', 'physics', 'phys', 'motor'):
         obj = getattr(player, attr, None)
         if obj is not None and (
             hasattr(obj, 'setOnTouchGroundCallback') or
             hasattr(obj, 'set_touch_ground_callback') or
-            hasattr(obj, 'setFallSpeed')
+            hasattr(obj, 'setFallSpeed') or
+            hasattr(obj, 'verticalVelocity')
         ):
-            return obj
-    try:
-        for obj in vars(player).values():
-            if obj is not None and (
-                hasattr(obj, 'setOnTouchGroundCallback') or
-                hasattr(obj, 'set_touch_ground_callback') or
-                hasattr(obj, 'setFallSpeed')
-            ):
-                return obj
-    except Exception:
-        pass
-    return None
+            return (None, obj)
+    return (None, None)
+
+
+def _pb_nfd_get_char_ctrl(player):
+    _, cc = _pb_nfd_get_move_unit_and_cc(player)
+    return cc
 
 
 def _pb_nfd_wrap_touch_method(orig):
@@ -243,19 +256,30 @@ def _pb_nfd_hook_cc(cc):
 
 def _pb_nfd_apply_fall_speed_fallback(cc, enabled):
     st = _PB_NFD_STATE
-    if cc is None or not (hasattr(cc, 'getFallSpeed') and hasattr(cc, 'setFallSpeed')):
+    if cc is None:
         return
     key = id(cc)
-    if enabled and not st['wrapped_cc_cb'] and not st['wrapped_methods']:
-        try:
-            cur = float(cc.getFallSpeed())
-            if key not in st['orig_fall_speed']:
-                st['orig_fall_speed'][key] = (cc, cur)
-            if cur > 6.0:
-                cc.setFallSpeed(6.0)
-        except Exception:
-            pass
-    elif not enabled and key in st['orig_fall_speed']:
+    if enabled:
+        # Clamp C++ downward verticalVelocity ([Character+0xd8] -> landing [Character+0xd4])
+        # below the fall-damage / hard-land threshold so health, fall sound, and drop
+        # animation never trigger on touchdown.
+        if hasattr(cc, 'verticalVelocity'):
+            try:
+                vv = float(cc.verticalVelocity)
+                if vv < -5.5:
+                    cc.verticalVelocity = -5.5
+            except Exception:
+                pass
+        if hasattr(cc, 'getFallSpeed') and hasattr(cc, 'setFallSpeed'):
+            try:
+                cur = float(cc.getFallSpeed())
+                if key not in st['orig_fall_speed']:
+                    st['orig_fall_speed'][key] = (cc, cur)
+                if cur > 5.5:
+                    cc.setFallSpeed(5.5)
+            except Exception:
+                pass
+    elif key in st['orig_fall_speed']:
         saved_cc, orig = st['orig_fall_speed'].pop(key)
         try:
             saved_cc.setFallSpeed(orig)
@@ -267,15 +291,24 @@ def _pb_nfd_tick():
     try:
         enabled = _pb_nfd_read_cfg()
         _PB_NFD_STATE['enabled'] = enabled
-        _pb_nfd_hook_modules()
         player = BigWorld.player()
         if player is None:
             return
-        for base in getattr(type(player), '__mro__', (type(player),)):
-            _pb_nfd_hook_class(base)
-        cc = _pb_nfd_get_char_ctrl(player)
+        if enabled:
+            _pb_nfd_hook_modules()
+            for base in getattr(type(player), '__mro__', (type(player),)):
+                _pb_nfd_hook_class(base)
+        mu, cc = _pb_nfd_get_move_unit_and_cc(player)
+        if enabled and mu is not None:
+            for base in getattr(type(mu), '__mro__', (type(mu),)):
+                _pb_nfd_hook_class(base)
+            pctrl = getattr(mu, '_playerCtrl', None)
+            if pctrl is not None:
+                for base in getattr(type(pctrl), '__mro__', (type(pctrl),)):
+                    _pb_nfd_hook_class(base)
         if cc is not None:
-            _pb_nfd_hook_cc(cc)
+            if enabled:
+                _pb_nfd_hook_cc(cc)
             _pb_nfd_apply_fall_speed_fallback(cc, enabled)
     except Exception:
         pass
@@ -291,7 +324,7 @@ def _pb_nfd_install():
                 Timer.delTimer(old_id)
             except Exception:
                 pass
-        _PB_NFD_STATE['timer_id'] = Timer.addRepeatTimer(0.1, _pb_nfd_tick)
+        _PB_NFD_STATE['timer_id'] = Timer.addRepeatTimer(1.0 / 60.0, _pb_nfd_tick)
         return
     except Exception:
         pass
@@ -299,10 +332,10 @@ def _pb_nfd_install():
         def _bw_loop():
             _pb_nfd_tick()
             try:
-                BigWorld.callback(0.1, _bw_loop)
+                BigWorld.callback(1.0 / 60.0, _bw_loop)
             except Exception:
                 pass
-        BigWorld.callback(0.1, _bw_loop)
+        BigWorld.callback(1.0 / 60.0, _bw_loop)
     except Exception:
         pass
 

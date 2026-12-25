@@ -115,7 +115,7 @@ class NoFallDamageTests(unittest.TestCase):
                 self.assertEqual(fall_cb_hits, [])
                 self.assertEqual(dmg, 0.0)
                 self.assertEqual(damage_calls, [])
-                self.assertEqual(player._charCtrl.getFallSpeed(), 45.0)
+                self.assertEqual(player._charCtrl.getFallSpeed(), 5.5)
 
                 # Disabled: normal speed & fall damage restored
                 write_cfg(False)
@@ -181,7 +181,7 @@ class NoFallDamageTests(unittest.TestCase):
             with patch.dict(sys.modules, {'BigWorld': bigworld, 'Timer': timer_mod}):
                 exec(compile(source, str(SCRIPT), 'exec'), ns, ns)
                 timers[1]()
-                self.assertEqual(player.cc.getFallSpeed(), 6.0)
+                self.assertEqual(player.cc.getFallSpeed(), 5.5)
 
                 write_cfg(False)
                 timers[1]()

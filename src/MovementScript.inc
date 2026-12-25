@@ -391,15 +391,22 @@ def _pb_move_tick():
             tx = px + dx
             tz = pz + dz
             excl = getattr(cc, 'group', 0)
-            wall_hit = _pb_move_ray(px, py + 0.9, pz, tx, py + 0.9, tz, exclude_group=excl)
-            if wall_hit is not None:
-                hpt, hnrm, _ = wall_hit
-                if hnrm[1] < 0.55:
-                    ux, uz = dx / dist, dz / dist
-                    hx_dist = math.hypot(hpt[0] - px, hpt[2] - pz)
-                    safe_dist = max(0.0, hx_dist - 0.45)
-                    tx = px + ux * safe_dist
-                    tz = pz + uz * safe_dist
+            ux, uz = dx / dist, dz / dist
+            # Start horizontal ray 0.45m ahead (outside player's own capsule radius)
+            # so Speed Hack never self-hits and freezes, while still stopping at real walls.
+            if dist > 0.45:
+                wall_hit = _pb_move_ray(
+                    px + ux * 0.45, py + 0.9, pz + uz * 0.45,
+                    tx, py + 0.9, tz,
+                    exclude_group=excl,
+                )
+                if wall_hit is not None:
+                    hpt, hnrm, _ = wall_hit
+                    if hnrm[1] < 0.55:
+                        hx_dist = math.hypot(hpt[0] - px, hpt[2] - pz)
+                        safe_dist = max(0.0, hx_dist - 0.45)
+                        tx = px + ux * safe_dist
+                        tz = pz + uz * safe_dist
             ty = py
             gy = _pb_move_ground_y(tx, py, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
             if gy is not None:

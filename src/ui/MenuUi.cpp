@@ -640,7 +640,7 @@ float SectionPreferences(ImDrawList* dl, UiModel& m, float x, float y, float w) 
     ry += kToggleH;
     ToggleLine(dl, "pref_spectator_count", rx, ry, rw, kToggleH, "Spectator Counter", &m.espSpectatorCount);
     ry += kToggleH;
-    ToggleLine(dl, "pref_fly_icon", rx, ry, rw, kToggleH, "Floating Fly Icon", &m.showFlyIcon);
+    ToggleLine(dl, "pref_fly_icon", rx, ry, rw, kToggleH, "Floating Bar", &m.showFlyIcon);
     ry += kToggleH;
     RowDivider(dl, rx, ry, rw);
     ry += 10.f;

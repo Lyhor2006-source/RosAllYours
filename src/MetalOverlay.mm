@@ -477,7 +477,8 @@ static void InstallTouchHook(void) {
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     const bool onCounter = gPoseidonModel.espSpectatorCount && CGRectContainsPoint(_spectatorRect, point);
-    const bool onFly = gPoseidonModel.showFlyIcon && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    const bool onFly = (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled) &&
+                       !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
     return (gPoseidonModel.menuOpen || onCounter || onFly) ? self : nil;
 }
 
@@ -486,7 +487,8 @@ static void InstallTouchHook(void) {
     UITouch* t = touches.anyObject;
     if (!t) return;
     CGPoint point = [t locationInView:self];
-    const BOOL onFly = gPoseidonModel.showFlyIcon && !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
+    const BOOL onFly = (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled) &&
+                       !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
     if (onFly) {
         _activeTouch = t;
         _touchStart = point;
@@ -890,7 +892,7 @@ static void InstallTouchHook(void) {
         const bool wantCounter = authorized && gPoseidonModel.espSpectatorCount &&
                                  (specCount > 0 || gPoseidonModel.menuOpen);
         [self updateSpectatorCounter:wantCounter count:specCount];
-        const bool wantFlyHud = authorized && gPoseidonModel.showFlyIcon;
+        const bool wantFlyHud = authorized && (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled);
         [self updateFlyHud:wantFlyHud];
         const bool wantOverlayDraw = gPoseidonModel.menuOpen || (authorized && (hasDrawableEsp || hasLoot || wantFov));
         if (!wantOverlayDraw && _clearedIdle) {
