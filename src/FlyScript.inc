@@ -231,7 +231,8 @@ def _pb_fly_diag(enabled, speed, vert):
         data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
-                    readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
+                    readback=st.get('readback'),
+                    lookup_trace=st.get('lookup_trace', []) if st['cc'] is None else [],
                     player_attrs=p_attrs, go_attrs=go_attrs,
                     config_status=st.get('config_status', 'unknown'))
         with open(os.path.join(_POSEIDON_DIR, 'fly-state.json'), 'w') as f:

@@ -101,17 +101,21 @@ class MovementTests(unittest.TestCase):
 
     def test_wall_native_terrain_mask_keeps_ground_collision(self):
         pm = types.ModuleType('PhysicsMask')
-        pm.GROUP_TERRAIN = 16
+        pm.GROUP_TERRAIN = 1
+        pm.GROUP_STATIC = 2
+        pm.GROUP_SCENE = 4
+        pm.GROUP_DIRT = 8
+        self.cc.filter = 1 | 2 | 4 | 8 | 128
         with patch.dict(sys.modules, {'PhysicsMask': pm}):
             self.cfg(1, True)
             self.tick()
             self.tick(.05)
-            # Collides ONLY with terrain (16), keeps group != 0, does not overwrite position
-            self.assertEqual((self.cc.filter, self.cc.group), (16, 2))
+            # Clears only wall/object bits (2|4), preserving GROUP_TERRAIN (1) + ground/engine bits (8|128)
+            self.assertEqual((self.cc.filter, self.cc.group), (1 | 8 | 128, 2))
             self.assertEqual((self.cc.position.x, self.cc.position.y, self.cc.position.z), (10, 20, 30))
             self.cfg(1, False)
             self.tick(.05)
-            self.assertEqual((self.cc.filter, self.cc.group), (255, 2))
+            self.assertEqual((self.cc.filter, self.cc.group), (1 | 2 | 4 | 8 | 128, 2))
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()

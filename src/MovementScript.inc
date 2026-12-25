@@ -227,35 +227,65 @@ def _pb_move_pos_int(val):
         return 0
 
 
-def _pb_move_terrain_mask(cc):
+_PB_WALL_CLEAR_NAMES = (
+    'GROUP_STATIC', 'GROUP_SCENE', 'GROUP_VOID_STATIC',
+    'GROUP_VEHICLE', 'GROUP_BOAT', 'GROUP_BLAST_MODEL', 'GROUP_BLAST_DEBRIS',
+    'GROUP_WOOD', 'GROUP_METAL', 'GROUP_GLASS', 'GROUP_PLASTIC', 'GROUP_CARDBOARD',
+    'GROUP_MATERIAL', 'GROUP_MATERIAL_WITHOUT_GLASS',
+)
+
+_PB_DIAG_GROUP_NAMES = (
+    'GROUP_TERRAIN', 'GROUP_STATIC', 'GROUP_SCENE', 'GROUP_VOID_STATIC',
+    'GROUP_DIRT', 'GROUP_GRASS', 'GROUP_SAND', 'GROUP_SNOW', 'GROUP_WATER',
+    'GROUP_VEHICLE', 'GROUP_WOOD', 'GROUP_METAL', 'GROUP_GLASS', 'GROUP_AVATAR',
+    'GROUP_CHARACTER', 'GROUP_AIR', 'GROUP_MATERIAL',
+)
+
+
+def _pb_move_physics_groups():
     st = _PB_MOVE_STATE
-    cached = st.get('terrain_mask')
+    cached = st.get('physics_groups')
     if cached:
         return cached
+    found = {}
     try:
         import sys
         for mod in list(sys.modules.values()):
             if mod is None:
                 continue
-            pm = getattr(mod, 'PhysicsMask', None)
-            if pm is not None:
-                iv = _pb_move_pos_int(getattr(pm, 'GROUP_TERRAIN', None))
-                if iv:
-                    st['terrain_mask'] = iv
-                    return iv
-            iv = _pb_move_pos_int(getattr(mod, 'GROUP_TERRAIN', None))
-            if iv:
-                st['terrain_mask'] = iv
-                return iv
+            for holder in (getattr(mod, 'PhysicsMask', None), mod):
+                if holder is None:
+                    continue
+                if _pb_move_pos_int(getattr(holder, 'GROUP_TERRAIN', None)):
+                    for name in set(_PB_WALL_CLEAR_NAMES) | set(_PB_DIAG_GROUP_NAMES):
+                        iv = _pb_move_pos_int(getattr(holder, name, None))
+                        if iv:
+                            found[name] = iv
+                    if found:
+                        st['physics_groups'] = found
+                        return found
     except Exception:
         pass
-    try:
-        iv = _pb_move_pos_int(getattr(cc, 'groundGroup', 0))
-        if iv:
-            return iv
-    except Exception:
-        pass
-    return 0
+    return found
+
+
+def _pb_move_wall_filter(cc, orig_filter):
+    groups = _pb_move_physics_groups()
+    terrain = groups.get('GROUP_TERRAIN', 0)
+    if not terrain:
+        terrain = _pb_move_pos_int(getattr(cc, 'groundGroup', 0))
+    if not terrain:
+        return 0
+    clear_mask = 0
+    for name in _PB_WALL_CLEAR_NAMES:
+        clear_mask |= groups.get(name, 0)
+    clear_mask &= ~terrain
+    orig = _pb_move_pos_int(orig_filter)
+    if orig and clear_mask:
+        candidate = (orig & ~clear_mask) | terrain
+        if candidate != orig:
+            return candidate
+    return terrain
 
 
 def _pb_move_restore():
@@ -292,17 +322,40 @@ def _pb_move_diag(speed, wall):
                 except Exception:
                     pass
         cc = st['cc']
+        on_ground = None
+        can_jump = None
+        cc_height = None
+        if cc is not None:
+            try:
+                fn = getattr(cc, 'onGround', None)
+                on_ground = bool(fn()) if callable(fn) else None
+            except Exception:
+                pass
+            try:
+                fn = getattr(cc, 'canJump', None)
+                can_jump = bool(fn()) if callable(fn) else None
+            except Exception:
+                pass
+            try:
+                fn = getattr(cc, 'getHeight', None)
+                cc_height = float(fn()) if callable(fn) else None
+            except Exception:
+                pass
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
                     controller_path=st['path'], controller_found=cc is not None,
                     position_writes=st['writes'], error=st['error'],
                     terrain_mask=st.get('last_terrain_mask', 0),
+                    orig_filter=st['saved'].get('filter'),
                     cc_filter=getattr(cc, 'filter', None) if cc is not None else None,
                     cc_group=getattr(cc, 'group', None) if cc is not None else None,
-                    cc_ground_group=getattr(cc, 'groundGroup', None) if cc is not None else None)
+                    cc_ground_group=getattr(cc, 'groundGroup', None) if cc is not None else None,
+                    cc_on_ground=on_ground, cc_can_jump=can_jump, cc_height=cc_height,
+                    physics_groups=st.get('physics_groups', {}))
         data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
-                    readback=st.get('readback'), lookup_trace=st.get('lookup_trace', []),
+                    readback=st.get('readback'),
+                    lookup_trace=st.get('lookup_trace', []) if cc is None else [],
                     player_attrs=p_attrs, go_attrs=go_attrs,
                     config_status=st.get('config_status', 'unknown'))
         with open(os.path.join(_POSEIDON_DIR, 'movement-state.json'), 'w') as f:
@@ -387,13 +440,14 @@ def _pb_move_tick():
         position = cc.position
         px, py, pz = _pb_move_xyz(position)
         vx, _, vz = velocity
-        terrain_mask = _pb_move_terrain_mask(cc) if wall else 0
+        orig_filter = st['saved'].get('filter', getattr(cc, 'filter', 0)) if wall else 0
+        terrain_mask = _pb_move_wall_filter(cc, orig_filter) if wall else 0
         st['last_terrain_mask'] = terrain_mask
         if wall and not fly_on:
             # Native PhysX terrain-only Wall Hack (0x00daa4e0):
-            # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and set
-            # cc.filter = GROUP_TERRAIN so PhysX collides ONLY with terrain/ground
-            # while passing cleanly through walls, buildings, and objects on the ground.
+            # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and clear
+            # only wall/building/prop groups from cc.filter while preserving GROUP_TERRAIN
+            # and all ground/engine bits so jumping, crouching, and terrain stay native.
             if hasattr(cc, 'filter'):
                 if 'filter' not in st['saved']:
                     st['saved']['filter'] = getattr(cc, 'filter')
