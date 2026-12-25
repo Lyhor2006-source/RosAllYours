@@ -212,9 +212,50 @@ def _pb_move_ground_y(tx, ref_y, tz, up_range=0.65, down_range=3.0, exclude_grou
     hit = _pb_move_ray(tx, ref_y + up_range, tz, tx, ref_y - down_range, tz, exclude_group=exclude_group)
     if hit is not None:
         pt, nrm, _ = hit
-        if nrm[1] >= 0.65 and (ref_y - down_range) <= pt[1] <= (ref_y + 0.45):
+        if nrm[1] >= 0.65:
             return pt[1]
     return None
+
+
+def _pb_move_pos_int(val):
+    if val is None or isinstance(val, bool):
+        return 0
+    try:
+        iv = int(val)
+        return iv if iv > 0 else 0
+    except Exception:
+        return 0
+
+
+def _pb_move_terrain_mask(cc):
+    st = _PB_MOVE_STATE
+    cached = st.get('terrain_mask')
+    if cached:
+        return cached
+    try:
+        import sys
+        for mod in list(sys.modules.values()):
+            if mod is None:
+                continue
+            pm = getattr(mod, 'PhysicsMask', None)
+            if pm is not None:
+                iv = _pb_move_pos_int(getattr(pm, 'GROUP_TERRAIN', None))
+                if iv:
+                    st['terrain_mask'] = iv
+                    return iv
+            iv = _pb_move_pos_int(getattr(mod, 'GROUP_TERRAIN', None))
+            if iv:
+                st['terrain_mask'] = iv
+                return iv
+    except Exception:
+        pass
+    try:
+        iv = _pb_move_pos_int(getattr(cc, 'groundGroup', 0))
+        if iv:
+            return iv
+    except Exception:
+        pass
+    return 0
 
 
 def _pb_move_restore():
@@ -250,9 +291,14 @@ def _pb_move_diag(speed, wall):
                     go_attrs = [n for n in dir(go) if not n.startswith('__')][:60]
                 except Exception:
                     pass
+        cc = st['cc']
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
-                    controller_path=st['path'], controller_found=st['cc'] is not None,
-                    position_writes=st['writes'], error=st['error'])
+                    controller_path=st['path'], controller_found=cc is not None,
+                    position_writes=st['writes'], error=st['error'],
+                    terrain_mask=st.get('last_terrain_mask', 0),
+                    cc_filter=getattr(cc, 'filter', None) if cc is not None else None,
+                    cc_group=getattr(cc, 'group', None) if cc is not None else None,
+                    cc_ground_group=getattr(cc, 'groundGroup', None) if cc is not None else None)
         data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
@@ -333,7 +379,7 @@ def _pb_move_tick():
         if cc is None:
             st['error'] = 'local Character with position/getWalkDirection unavailable'
             return
-        if not wall:
+        if not wall and not fly_on:
             _pb_move_restore()
         walk_obj = cc.getWalkDirection()
         velocity = _pb_move_xyz(walk_obj)
@@ -341,34 +387,33 @@ def _pb_move_tick():
         position = cc.position
         px, py, pz = _pb_move_xyz(position)
         vx, _, vz = velocity
-        if wall:
-            # Keep group != 0 so bit 16 of PxFilterData.word3 stays set (0x00daa4dc).
-            # Follow terrain height via vertical raycast so uphill slopes never bury you
-            # underground, while holding altitude over water/void and letting Fly own Y.
-            if st['anchor'] is None:
-                st['anchor'] = (px, py, pz)
+        terrain_mask = _pb_move_terrain_mask(cc) if wall else 0
+        st['last_terrain_mask'] = terrain_mask
+        if wall and not fly_on:
+            # Native PhysX terrain-only Wall Hack (0x00daa4e0):
+            # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and set
+            # cc.filter = GROUP_TERRAIN so PhysX collides ONLY with terrain/ground
+            # while passing cleanly through walls, buildings, and objects on the ground.
             if hasattr(cc, 'filter'):
                 if 'filter' not in st['saved']:
                     st['saved']['filter'] = getattr(cc, 'filter')
-                setattr(cc, 'filter', 0)
+                if getattr(cc, 'filter') != terrain_mask:
+                    setattr(cc, 'filter', terrain_mask)
             if hasattr(cc, 'group'):
                 cur_grp = getattr(cc, 'group')
                 if cur_grp == 0:
                     if 'group' not in st['saved']:
                         st['saved']['group'] = cur_grp
                     setattr(cc, 'group', 1)
+        if wall and terrain_mask == 0:
+            # Fallback only when GROUP_TERRAIN / groundGroup are both unavailable:
+            # hold altitude on anchor so player does not fall through void.
+            if st['anchor'] is None:
+                st['anchor'] = (px, py, pz)
             ax, ay, az = st['anchor']
             tx = ax + vx * dt * speed
             tz = az + vz * dt * speed
-            if fly_on:
-                ty = py
-            else:
-                excl = st['saved'].get('group', getattr(cc, 'group', 0))
-                gy = _pb_move_ground_y(tx, ay, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
-                if gy is not None:
-                    ty = gy
-                else:
-                    ty = ay
+            ty = py if fly_on else ay
             target = (tx, ty, tz)
             position.x, position.y, position.z = target
             st['before'] = (px, py, pz)
@@ -379,10 +424,11 @@ def _pb_move_tick():
             if not fly_on and hasattr(cc, 'verticalVelocity'):
                 cc.verticalVelocity = 0.0
             st['writes'] += 1
-        elif speed > 1.0:
-            # Smooth Speed Hack (Wall Hack OFF): advance excess horizontal distance
-            # while raycasting ahead to stop at walls and raycasting down to follow
-            # terrain slopes cleanly without ever falling underground.
+        elif speed > 1.0 and not fly_on:
+            # Smooth Speed Hack (works standalone AND combined with native terrain Wall Hack):
+            # Advance excess horizontal distance. When Wall Hack is OFF, raycast ahead to
+            # stop at walls. Preserve capsule-center foot_offset so the character never sinks
+            # into the ground, while smoothly following uphill/downhill terrain slopes.
             dx = vx * dt * (speed - 1.0)
             dz = vz * dt * (speed - 1.0)
             dist = math.hypot(dx, dz)
@@ -390,14 +436,12 @@ def _pb_move_tick():
                 return
             tx = px + dx
             tz = pz + dz
-            excl = getattr(cc, 'group', 0)
-            ux, uz = dx / dist, dz / dist
-            # Start horizontal ray 0.45m ahead (outside player's own capsule radius)
-            # so Speed Hack never self-hits and freezes, while still stopping at real walls.
-            if dist > 0.45:
+            excl = st['saved'].get('group', getattr(cc, 'group', 0))
+            if not wall and dist > 0.45:
+                ux, uz = dx / dist, dz / dist
                 wall_hit = _pb_move_ray(
-                    px + ux * 0.45, py + 0.9, pz + uz * 0.45,
-                    tx, py + 0.9, tz,
+                    px + ux * 0.45, py, pz + uz * 0.45,
+                    tx, py, tz,
                     exclude_group=excl,
                 )
                 if wall_hit is not None:
@@ -408,9 +452,14 @@ def _pb_move_tick():
                         tx = px + ux * safe_dist
                         tz = pz + uz * safe_dist
             ty = py
-            gy = _pb_move_ground_y(tx, py, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
-            if gy is not None:
-                ty = gy
+            cur_gy = _pb_move_ground_y(px, py, pz, up_range=0.25, down_range=2.5, exclude_group=excl)
+            foot_offset = (py - cur_gy) if (cur_gy is not None and 0.0 <= (py - cur_gy) <= 1.8) else None
+            if foot_offset is not None:
+                gy = _pb_move_ground_y(tx, py, tz, up_range=0.65, down_range=3.0, exclude_group=excl)
+                if gy is not None:
+                    desired_y = gy + foot_offset
+                    if abs(desired_y - py) <= 0.45:
+                        ty = desired_y
             target = (tx, ty, tz)
             position.x, position.y, position.z = target
             st['before'] = (px, py, pz)

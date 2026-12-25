@@ -78,11 +78,15 @@ class MovementTests(unittest.TestCase):
         math3d = types.ModuleType('math3d')
         math3d.vector = lambda x, y, z: Vec(x, y, z)
         sc = types.SimpleNamespace()
+        self.cc.position = Vec(10.0, 20.9, 30.0)
         def fake_ray(start, end):
-            # Horizontal ray at chest height -> wall at x=10.5
+            # Horizontal ray -> wall at x=10.5
             if abs(start.y - end.y) < 0.01:
                 return (True, Vec(10.5, start.y, start.z), Vec(-1.0, 0.0, 0.0), 0.5, 0, None)
-            # Vertical downward ray -> uphill slope at y=20.3 (within 0.45m step-up)
+            # Downward ray at current pos (x=10.0) -> ground at y=20.0 (foot_offset=0.9)
+            if abs(start.x - 10.0) < 0.01:
+                return (True, Vec(start.x, 20.0, start.z), Vec(0.0, 1.0, 0.0), 0.3, 0, None)
+            # Downward ray at target pos -> uphill slope at y=20.3 -> center should be 21.2
             return (True, Vec(start.x, 20.3, start.z), Vec(0.0, 1.0, 0.0), 0.2, 0, None)
         sc.hit_by_ray = fake_ray
         world = types.ModuleType('world')
@@ -91,9 +95,23 @@ class MovementTests(unittest.TestCase):
             self.cfg(4)
             self.tick()
             self.tick(.05)
-            # Clamped 0.45m before wall at x=10.5 (so x <= 10.1), and climbed slope to y=20.3
+            # Clamped 0.45m before wall at x=10.5 (so x <= 10.1), and climbed slope preserving 0.9m capsule offset
             self.assertLessEqual(self.cc.position.x, 10.1)
-            self.assertAlmostEqual(self.cc.position.y, 20.3)
+            self.assertAlmostEqual(self.cc.position.y, 21.2)
+
+    def test_wall_native_terrain_mask_keeps_ground_collision(self):
+        pm = types.ModuleType('PhysicsMask')
+        pm.GROUP_TERRAIN = 16
+        with patch.dict(sys.modules, {'PhysicsMask': pm}):
+            self.cfg(1, True)
+            self.tick()
+            self.tick(.05)
+            # Collides ONLY with terrain (16), keeps group != 0, does not overwrite position
+            self.assertEqual((self.cc.filter, self.cc.group), (16, 2))
+            self.assertEqual((self.cc.position.x, self.cc.position.y, self.cc.position.z), (10, 20, 30))
+            self.cfg(1, False)
+            self.tick(.05)
+            self.assertEqual((self.cc.filter, self.cc.group), (255, 2))
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
