@@ -90,13 +90,13 @@ class FlyScriptTests(unittest.TestCase):
                 self.assertAlmostEqual(cc.position.y, 12.0, places=4)
                 self.assertAlmostEqual(cc.position.z, 0.0, places=4)
 
-                # Hold DOWN (-1.0) while moving forward -> dives -2.0 and advances +2.0 on Z
+                # Hold DOWN (-1.0) while moving forward -> dives -2.0 and adds excess +1.4 on Z without pinning X/Z
                 write_cfg(True, 20.0, -1.0)
                 cc._walk = FakeVec3(0.0, 0.0, 6.0)
                 fake_now[0] += 0.1
                 callbacks.pop(0)[1]()
                 self.assertAlmostEqual(cc.position.y, 10.0, places=4)
-                self.assertAlmostEqual(cc.position.z, 2.0, places=4)
+                self.assertAlmostEqual(cc.position.z, 1.4, places=4)
                 self.assertAlmostEqual(cc.verticalVelocity, 0.0)
 
                 # Disable restores original gravity and keeps landing velocity 0

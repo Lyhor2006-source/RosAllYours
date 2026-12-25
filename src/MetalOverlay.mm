@@ -331,8 +331,10 @@ static void InstallTouchHook(void) {
     UIView* _flyToggleBtn;
     UILabel* _flyToggleLabel;
     UIView* _flyToggleDot;
+    UIView* _flyRockerView;
     UIView* _flyUpBtn;
     UIView* _flyDownBtn;
+    UIView* _flyMidDot;
     CGRect _flyHudRect;
     CGRect _flyToggleRect;
     CGRect _flyUpRect;
@@ -422,26 +424,26 @@ static void InstallTouchHook(void) {
     Poseidon::GetConfig().flyEnabled = flyOn;
     Poseidon::GetConfig().flyVertical = v;
 
-    UIColor* restBg = [UIColor colorWithRed:0.071 green:0.086 blue:0.125 alpha:0.90];
-    UIColor* restBorder = [UIColor colorWithWhite:1.0 alpha:0.15];
-    UIColor* upActiveBg = [UIColor colorWithRed:0.14 green:0.42 blue:0.34 alpha:0.95];
-    UIColor* upActiveBorder = [UIColor colorWithRed:0.31 green:0.89 blue:0.68 alpha:1.0];
-    UIColor* dnActiveBg = [UIColor colorWithRed:0.14 green:0.28 blue:0.50 alpha:0.95];
-    UIColor* dnActiveBorder = [UIColor colorWithRed:0.44 green:0.70 blue:1.0 alpha:1.0];
+    UIColor* restBg = [UIColor colorWithWhite:1.0 alpha:0.04];
+    UIColor* upActiveBg = [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:0.88];
+    UIColor* dnActiveBg = [UIColor colorWithRed:0.48 green:0.56 blue:1.0 alpha:0.88];
 
     if (_flyUpBtn) {
         const BOOL upOn = (flyOn && dir > 0);
         _flyUpBtn.backgroundColor = upOn ? upActiveBg : restBg;
-        _flyUpBtn.layer.borderColor = (upOn ? upActiveBorder : restBorder).CGColor;
-        _flyUpBtn.layer.shadowOpacity = upOn ? 0.65f : 0.35f;
-        _flyUpBtn.transform = upOn ? CGAffineTransformMakeScale(0.92, 0.92) : CGAffineTransformIdentity;
+        _flyUpBtn.transform = upOn ? CGAffineTransformMakeScale(0.90, 0.90) : CGAffineTransformIdentity;
     }
     if (_flyDownBtn) {
         const BOOL downOn = (flyOn && dir < 0);
         _flyDownBtn.backgroundColor = downOn ? dnActiveBg : restBg;
-        _flyDownBtn.layer.borderColor = (downOn ? dnActiveBorder : restBorder).CGColor;
-        _flyDownBtn.layer.shadowOpacity = downOn ? 0.65f : 0.35f;
-        _flyDownBtn.transform = downOn ? CGAffineTransformMakeScale(0.92, 0.92) : CGAffineTransformIdentity;
+        _flyDownBtn.transform = downOn ? CGAffineTransformMakeScale(0.90, 0.90) : CGAffineTransformIdentity;
+    }
+    if (_flyMidDot) {
+        _flyMidDot.backgroundColor = (flyOn && dir > 0)
+            ? [UIColor colorWithRed:0.75 green:0.46 blue:1.0 alpha:1.0]
+            : ((flyOn && dir < 0)
+                ? [UIColor colorWithRed:0.52 green:0.66 blue:1.0 alpha:1.0]
+                : [UIColor colorWithWhite:1.0 alpha:0.28]);
     }
 }
 
@@ -449,24 +451,24 @@ static void InstallTouchHook(void) {
     const BOOL on = (gPoseidonModel.flyEnabled && gPoseidonModel.flyActive) ? YES : NO;
     if (_flyToggleBtn) {
         _flyToggleBtn.backgroundColor = on
-            ? [UIColor colorWithRed:0.09 green:0.24 blue:0.20 alpha:0.94]
-            : [UIColor colorWithRed:0.071 green:0.086 blue:0.125 alpha:0.86];
+            ? [UIColor colorWithRed:0.15 green:0.09 blue:0.25 alpha:0.94]
+            : [UIColor colorWithRed:0.06 green:0.065 blue:0.09 alpha:0.86];
         _flyToggleBtn.layer.borderColor = (on
-            ? [UIColor colorWithRed:0.31 green:0.89 blue:0.68 alpha:0.95]
-            : [UIColor colorWithWhite:1.0 alpha:0.14]).CGColor;
+            ? [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:0.95]
+            : [UIColor colorWithWhite:1.0 alpha:0.18]).CGColor;
         _flyToggleBtn.layer.shadowColor = (on
-            ? [UIColor colorWithRed:0.31 green:0.89 blue:0.68 alpha:1.0]
+            ? [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:1.0]
             : [UIColor blackColor]).CGColor;
-        _flyToggleBtn.layer.shadowOpacity = on ? 0.60f : 0.35f;
+        _flyToggleBtn.layer.shadowOpacity = on ? 0.68f : 0.35f;
     }
     if (_flyToggleLabel) {
         _flyToggleLabel.textColor = on
-            ? [UIColor colorWithRed:0.35 green:0.95 blue:0.74 alpha:1.0]
+            ? [UIColor colorWithRed:0.86 green:0.72 blue:1.0 alpha:1.0]
             : [UIColor colorWithWhite:0.72 alpha:0.78];
     }
     if (_flyToggleDot) {
         _flyToggleDot.backgroundColor = on
-            ? [UIColor colorWithRed:0.31 green:0.89 blue:0.68 alpha:1.0]
+            ? [UIColor colorWithRed:0.75 green:0.46 blue:1.0 alpha:1.0]
             : [UIColor colorWithWhite:0.55 alpha:0.45];
     }
 }
@@ -701,95 +703,105 @@ static void InstallTouchHook(void) {
         return;
     }
 
-    const CGFloat btnS = 48.f;
+    const CGFloat orbD = 46.f;
+    const CGFloat rockerW = 44.f;
+    const CGFloat rockerH = 104.f;
     const CGFloat gap = 8.f;
     const BOOL showArrows = gPoseidonModel.flyActive ? YES : NO;
-    const CGFloat hudW = btnS;
-    const CGFloat hudH = showArrows ? (btnS * 3.f + gap * 2.f) : btnS;
-    const CGFloat upY = btnS + gap;
-    const CGFloat downY = (btnS + gap) * 2.f;
+    const CGFloat hudW = orbD;
+    const CGFloat hudH = showArrows ? (orbD + gap + rockerH) : orbD;
+    const CGFloat rockerX = (hudW - rockerW) * 0.5f;
+    const CGFloat rockerY = orbD + gap;
 
     if (!_flyHudView) {
-        _flyHudView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, hudW, btnS * 3.f + gap * 2.f)];
+        _flyHudView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, hudW, orbD + gap + rockerH)];
         _flyHudView.userInteractionEnabled = NO;
         _flyHudView.backgroundColor = [UIColor clearColor];
 
-        auto makeSquareCard = ^(CGRect frame, UIColor* tintColor, NSString* symbolName, NSString* fallbackText) {
-            UIView* btn = [[UIView alloc] initWithFrame:frame];
-            btn.userInteractionEnabled = NO;
-            btn.backgroundColor = [UIColor colorWithRed:0.071 green:0.086 blue:0.125 alpha:0.90];
-            btn.layer.cornerRadius = 14.f;
-            btn.layer.borderWidth = 1.2f;
-            btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.15].CGColor;
-            btn.layer.shadowColor = [UIColor blackColor].CGColor;
-            btn.layer.shadowOpacity = 0.42f;
-            btn.layer.shadowRadius = 7.f;
-            btn.layer.shadowOffset = CGSizeMake(0, 3);
-
-            UIView* topBar = [[UIView alloc] initWithFrame:CGRectMake(14.f, 2.5f, frame.size.width - 28.f, 2.f)];
-            topBar.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
-            topBar.layer.cornerRadius = 1.f;
-            [btn addSubview:topBar];
-
-            BOOL addedIcon = NO;
-            if (@available(iOS 13.0, *)) {
-                UIImageSymbolConfiguration* symCfg =
-                    [UIImageSymbolConfiguration configurationWithPointSize:20.f weight:UIImageSymbolWeightBold];
-                UIImage* img = [[UIImage systemImageNamed:symbolName withConfiguration:symCfg]
-                    imageWithTintColor:tintColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-                if (img) {
-                    UIImageView* iv = [[UIImageView alloc] initWithImage:img];
-                    iv.contentMode = UIViewContentModeCenter;
-                    iv.frame = btn.bounds;
-                    [btn addSubview:iv];
-                    addedIcon = YES;
-                }
-            }
-            if (!addedIcon) {
-                UILabel* lbl = [[UILabel alloc] initWithFrame:btn.bounds];
-                lbl.text = fallbackText;
-                lbl.textAlignment = NSTextAlignmentCenter;
-                lbl.font = [UIFont systemFontOfSize:18.f weight:UIFontWeightBold];
-                lbl.textColor = tintColor;
-                [btn addSubview:lbl];
-            }
-            return btn;
-        };
-
-        // Top floating Fly ON/OFF toggle button (tap to toggle Fly, drag to move)
-        _flyToggleBtn = [[UIView alloc] initWithFrame:CGRectMake(0.f, 0.f, btnS, btnS)];
+        // Top circular 0xposeidon FLY orb (tap to toggle Fly ON/OFF, drag to reposition)
+        _flyToggleBtn = [[UIView alloc] initWithFrame:CGRectMake(0.f, 0.f, orbD, orbD)];
         _flyToggleBtn.userInteractionEnabled = NO;
-        _flyToggleBtn.layer.cornerRadius = 14.f;
-        _flyToggleBtn.layer.borderWidth = 1.3f;
-        _flyToggleBtn.layer.shadowRadius = 8.f;
+        _flyToggleBtn.layer.cornerRadius = orbD * 0.5f;
+        _flyToggleBtn.layer.borderWidth = 1.5f;
+        _flyToggleBtn.layer.shadowRadius = 9.f;
         _flyToggleBtn.layer.shadowOffset = CGSizeMake(0, 2);
 
-        _flyToggleDot = [[UIView alloc] initWithFrame:CGRectMake((btnS - 6.f) * 0.5f, 8.f, 6.f, 6.f)];
-        _flyToggleDot.layer.cornerRadius = 3.f;
+        _flyToggleDot = [[UIView alloc] initWithFrame:CGRectMake((orbD - 5.f) * 0.5f, 8.f, 5.f, 5.f)];
+        _flyToggleDot.layer.cornerRadius = 2.5f;
         [_flyToggleBtn addSubview:_flyToggleDot];
 
-        _flyToggleLabel = [[UILabel alloc] initWithFrame:CGRectMake(0.f, 18.f, btnS, 20.f)];
+        _flyToggleLabel = [[UILabel alloc] initWithFrame:CGRectMake(0.f, 16.f, orbD, 20.f)];
         _flyToggleLabel.text = @"FLY";
         _flyToggleLabel.textAlignment = NSTextAlignmentCenter;
-        _flyToggleLabel.font = [UIFont monospacedSystemFontOfSize:11.5f weight:UIFontWeightBold];
+        _flyToggleLabel.font = [UIFont monospacedSystemFontOfSize:11.f weight:UIFontWeightBold];
         [_flyToggleBtn addSubview:_flyToggleLabel];
         [_flyHudView addSubview:_flyToggleBtn];
 
-        // Separate rounded-square UP (mint green double chevron) and DOWN (sky blue double chevron)
-        UIColor* mintGreen = [UIColor colorWithRed:0.31 green:0.89 blue:0.68 alpha:1.0];
-        UIColor* skyBlue   = [UIColor colorWithRed:0.44 green:0.70 blue:1.0  alpha:1.0];
-        _flyUpBtn = makeSquareCard(CGRectMake(0.f, upY, btnS, btnS), mintGreen, @"chevron.up.2", @"▲");
-        [_flyHudView addSubview:_flyUpBtn];
+        // Bespoke vertical obsidian-glass altitude rocker capsule
+        _flyRockerView = [[UIView alloc] initWithFrame:CGRectMake(rockerX, rockerY, rockerW, rockerH)];
+        _flyRockerView.userInteractionEnabled = NO;
+        _flyRockerView.backgroundColor = [UIColor colorWithRed:0.055 green:0.059 blue:0.086 alpha:0.88];
+        _flyRockerView.layer.cornerRadius = rockerW * 0.5f;
+        _flyRockerView.layer.borderWidth = 1.1f;
+        _flyRockerView.layer.borderColor = [UIColor colorWithRed:0.686 green:0.376 blue:1.0 alpha:0.36].CGColor;
+        _flyRockerView.layer.shadowColor = [UIColor blackColor].CGColor;
+        _flyRockerView.layer.shadowOpacity = 0.45f;
+        _flyRockerView.layer.shadowRadius = 8.f;
+        _flyRockerView.layer.shadowOffset = CGSizeMake(0, 3);
 
-        _flyDownBtn = makeSquareCard(CGRectMake(0.f, downY, btnS, btnS), skyBlue, @"chevron.down.2", @"▼");
-        [_flyHudView addSubview:_flyDownBtn];
+        auto makeArrowPad = ^(CGRect frame, NSString* symbolName, NSString* fallbackText) {
+            UIView* pad = [[UIView alloc] initWithFrame:frame];
+            pad.userInteractionEnabled = NO;
+            pad.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.04];
+            pad.layer.cornerRadius = frame.size.width * 0.5f;
+            BOOL added = NO;
+            if (@available(iOS 13.0, *)) {
+                UIImageSymbolConfiguration* symCfg =
+                    [UIImageSymbolConfiguration configurationWithPointSize:16.f weight:UIImageSymbolWeightSemibold];
+                UIImage* img = [[UIImage systemImageNamed:symbolName withConfiguration:symCfg]
+                    imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+                if (img) {
+                    UIImageView* iv = [[UIImageView alloc] initWithImage:img];
+                    iv.contentMode = UIViewContentModeCenter;
+                    iv.frame = pad.bounds;
+                    [pad addSubview:iv];
+                    added = YES;
+                }
+            }
+            if (!added) {
+                UILabel* lbl = [[UILabel alloc] initWithFrame:pad.bounds];
+                lbl.text = fallbackText;
+                lbl.textAlignment = NSTextAlignmentCenter;
+                lbl.font = [UIFont systemFontOfSize:16.f weight:UIFontWeightBold];
+                lbl.textColor = [UIColor whiteColor];
+                [pad addSubview:lbl];
+            }
+            return pad;
+        };
 
+        const CGFloat padD = 36.f;
+        const CGFloat padX = (rockerW - padD) * 0.5f;
+        _flyUpBtn = makeArrowPad(CGRectMake(padX, 5.f, padD, padD), @"arrow.up", @"↑");
+        [_flyRockerView addSubview:_flyUpBtn];
+
+        UIView* sep = [[UIView alloc] initWithFrame:CGRectMake((rockerW - 18.f) * 0.5f, rockerH * 0.5f - 0.5f, 18.f, 1.f)];
+        sep.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+        [_flyRockerView addSubview:sep];
+
+        _flyMidDot = [[UIView alloc] initWithFrame:CGRectMake((rockerW - 4.f) * 0.5f, rockerH * 0.5f - 2.f, 4.f, 4.f)];
+        _flyMidDot.layer.cornerRadius = 2.f;
+        _flyMidDot.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.28];
+        [_flyRockerView addSubview:_flyMidDot];
+
+        _flyDownBtn = makeArrowPad(CGRectMake(padX, rockerH - padD - 5.f, padD, padD), @"arrow.down", @"↓");
+        [_flyRockerView addSubview:_flyDownBtn];
+
+        [_flyHudView addSubview:_flyRockerView];
         [self addSubview:_flyHudView];
     }
 
     [self refreshFlyToggleAppearance];
-    if (_flyUpBtn) _flyUpBtn.hidden = !showArrows;
-    if (_flyDownBtn) _flyDownBtn.hidden = !showArrows;
+    if (_flyRockerView) _flyRockerView.hidden = !showArrows;
 
     auto& model = gPoseidonModel;
     const UIEdgeInsets sa = self.safeAreaInsets;
@@ -800,13 +812,13 @@ static void InstallTouchHook(void) {
     const CGFloat x = (std::isfinite(model.flyHudX) && (model.flyHudX != -1.f || _draggingFlyHud))
         ? model.flyHudX : (w - sa.right - hudW - 16.f);
     const CGFloat y = (std::isfinite(model.flyHudY) && (model.flyHudY != -1.f || _draggingFlyHud))
-        ? model.flyHudY : (h - (btnS * 3.f + gap * 2.f)) * 0.5f;
+        ? model.flyHudY : (h - (orbD + gap + rockerH)) * 0.5f;
     model.flyHudX = (float)std::clamp(x, sa.left, maxX);
     model.flyHudY = (float)std::clamp(y, sa.top, maxY);
     _flyHudRect = CGRectMake(model.flyHudX, model.flyHudY, hudW, hudH);
-    _flyToggleRect = CGRectMake(model.flyHudX, model.flyHudY, btnS, btnS);
-    _flyUpRect = showArrows ? CGRectMake(model.flyHudX - 3.f, model.flyHudY + upY - 3.f, btnS + 6.f, btnS + 6.f) : CGRectNull;
-    _flyDownRect = showArrows ? CGRectMake(model.flyHudX - 3.f, model.flyHudY + downY - 3.f, btnS + 6.f, btnS + 6.f) : CGRectNull;
+    _flyToggleRect = CGRectMake(model.flyHudX, model.flyHudY, orbD, orbD);
+    _flyUpRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY - 2.f, hudW + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
+    _flyDownRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY + rockerH * 0.5f, hudW + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
     if (!CGRectEqualToRect(_flyHudView.frame, _flyHudRect)) _flyHudView.frame = _flyHudRect;
     if (_flyHudView.hidden) _flyHudView.hidden = NO;
 }

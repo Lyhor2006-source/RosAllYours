@@ -65,13 +65,14 @@ class MovementTests(unittest.TestCase):
     def test_speed_adds_excess_without_changing_animation_or_input(self):
         self.cfg(4)
         self.tick()
-        self.tick(.05)
-        self.assertAlmostEqual(self.cc.position.x, 10.9)
-        self.assertAlmostEqual(self.cc.position.z, 30.3)
+        # Speed-only uses native PhysX setWalkDirection (scaled / 60 * 60 = 4x) without teleporting position
+        self.assertAlmostEqual(self.cc.velocity.x, 24.0)
+        self.assertAlmostEqual(self.cc.velocity.z, 8.0)
+        self.assertEqual(self.cc.position.x, 10)
         self.assertEqual(self.cc.position.y, 20)
-        self.assertEqual(self.cc.velocity.x, 6)
+        # Next tick with unchanged scaled velocity must not compound to 96.0
         self.tick(.05)
-        self.assertAlmostEqual(self.cc.position.x, 11.8)
+        self.assertAlmostEqual(self.cc.velocity.x, 24.0)
         self.assertEqual(self.animation_rates, [])
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
@@ -122,16 +123,16 @@ class MovementTests(unittest.TestCase):
         self.assertIn('unavailable', data['error'])
         self.assertEqual(self.cc.filter, 255)
     def test_suspend_and_backwards_clock_are_bounded(self):
-        self.cfg(2)
+        self.cfg(2, True)
         self.tick()
         self.clock[0] += 20
-        self.cfg(2)
+        self.cfg(2, True)
         self.tick()
-        self.assertAlmostEqual(self.cc.position.x, 10.6)
+        self.assertAlmostEqual(self.cc.position.x, 11.2)
         self.clock[0] -= 1
-        self.cfg(2)
+        self.cfg(2, True)
         self.tick()
-        self.assertAlmostEqual(self.cc.position.x, 10.6)
+        self.assertAlmostEqual(self.cc.position.x, 11.2)
     def test_invalid_speed_is_disabled(self):
         for speed in (float('nan'), float('inf'), -5, 0):
             self.cfg(speed)

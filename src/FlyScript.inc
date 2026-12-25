@@ -301,24 +301,27 @@ def _pb_fly_tick():
         position = cc.position
         px, py, pz = _pb_fly_xyz(position)
         if st['anchor'] is None:
-            st['anchor'] = (px, py, pz)
-        ax, ay, az = st['anchor']
+            st['anchor'] = py
+        ay = st['anchor']
 
         vx, vy, vz = _pb_fly_xyz(cc.getWalkDirection())
         st['velocity'] = (vx, vy, vz)
         horiz = math.hypot(vx, vz)
         step = speed * dt if dt > 0.0 else 0.0
-        dx = (vx / horiz) * step if (horiz > 1e-3 and step > 0.0) else 0.0
-        dz = (vz / horiz) * step if (horiz > 1e-3 and step > 0.0) else 0.0
+        # Never pin X/Z to a stale anchor: preserve live horizontal motion from the game
+        # and only add excess horizontal boost when Fly Speed exceeds current walk speed.
+        extra = max(0.0, speed - horiz) * dt if (horiz > 1e-3 and dt > 0.0) else 0.0
+        dx = (vx / horiz) * extra if extra > 0.0 else 0.0
+        dz = (vz / horiz) * extra if extra > 0.0 else 0.0
         dy = vert * step if (abs(vert) > 1e-3 and step > 0.0) else 0.0
-        target = (ax + dx, ay + dy, az + dz)
+        target = (px + dx, ay + dy, pz + dz)
 
         position.x, position.y, position.z = target
         st['before'] = (px, py, pz)
         st['requested'] = target
         cc.position = position
         st['readback'] = _pb_fly_xyz(cc.position)
-        st['anchor'] = target
+        st['anchor'] = target[1]
         st['was_active'] = True
         if hasattr(cc, 'verticalVelocity'):
             try:

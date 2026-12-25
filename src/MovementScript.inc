@@ -317,13 +317,15 @@ def _pb_move_tick():
             return
         if not wall:
             _pb_move_restore()
-        velocity = _pb_move_xyz(cc.getWalkDirection())
+        walk_obj = cc.getWalkDirection()
+        velocity = _pb_move_xyz(walk_obj)
         st['velocity'] = velocity
         position = cc.position
         px, py, pz = _pb_move_xyz(position)
         if wall:
             # Keep group != 0 so bit 16 of PxFilterData.word3 stays set (0x00daa4dc);
             # setting group=0 makes PhysX skip filter checks and collide with everything.
+            st['last_scaled_walk'] = None
             if st['anchor'] is None:
                 st['anchor'] = (px, py, pz)
             if hasattr(cc, 'filter'):
@@ -338,22 +340,53 @@ def _pb_move_tick():
                     setattr(cc, 'group', 1)
             _pb_move_set_layers(True)
             ax, ay, az = st['anchor']
-            target = (ax + velocity[0] * dt * speed, ay,
-                      az + velocity[2] * dt * speed)
-        else:
-            # The controller supplies 1x motion; add only the excess.
-            target = (px + velocity[0] * dt * (speed - 1.0), py,
-                      pz + velocity[2] * dt * (speed - 1.0))
-        position.x, position.y, position.z = target
-        st['before'] = (px, py, pz)
-        st['requested'] = target
-        cc.position = position
-        st['readback'] = _pb_move_xyz(cc.position)
-        if wall:
+            tx = ax + velocity[0] * dt * speed
+            tz = az + velocity[2] * dt * speed
+            target = (tx, ay, tz)
+            position.x, position.y, position.z = target
+            st['before'] = (px, py, pz)
+            st['requested'] = target
+            cc.position = position
+            st['readback'] = _pb_move_xyz(cc.position)
             st['anchor'] = target
             if hasattr(cc, 'verticalVelocity'):
                 cc.verticalVelocity = 0.0
-        st['writes'] += 1
+            st['writes'] += 1
+        elif speed > 1.0:
+            # Speed Hack ONLY (Wall Hack OFF): scale native PhysX walk velocity via
+            # setWalkDirection (dividing by 60.0 to counter setWalkDirection's *60.0)
+            # so PhysX collision and terrain/slope stepping remain 100% intact.
+            vx, vy, vz = velocity
+            horiz = math.hypot(vx, vz)
+            if horiz < 1e-4:
+                st['last_scaled_walk'] = None
+                return
+            last_w = st.get('last_scaled_walk')
+            if last_w is not None:
+                if abs(vx - last_w[0]) < 1e-2 and abs(vz - last_w[2]) < 1e-2:
+                    return
+            if callable(getattr(cc, 'setWalkDirection', None)):
+                inv = speed / 60.0
+                try:
+                    walk_obj.x = vx * inv
+                    walk_obj.y = 0.0
+                    walk_obj.z = vz * inv
+                    cc.setWalkDirection(walk_obj)
+                    st['last_scaled_walk'] = (vx * speed, 0.0, vz * speed)
+                    st['before'] = (px, py, pz)
+                    st['requested'] = (vx * speed, 0.0, vz * speed)
+                    st['readback'] = _pb_move_xyz(cc.getWalkDirection())
+                    st['writes'] += 1
+                except Exception as exc:
+                    st['error'] = 'setWalkDirection: %s' % exc
+            else:
+                target = (px + vx * dt * (speed - 1.0), py, pz + vz * dt * (speed - 1.0))
+                position.x, position.y, position.z = target
+                st['before'] = (px, py, pz)
+                st['requested'] = target
+                cc.position = position
+                st['readback'] = _pb_move_xyz(cc.position)
+                st['writes'] += 1
     except Exception as exc:
         st['error'] = '%s: %s' % (type(exc).__name__, exc)
         _pb_move_restore()
