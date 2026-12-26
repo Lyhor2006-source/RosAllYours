@@ -231,7 +231,6 @@ _PB_WALL_CLEAR_NAMES = (
     'GROUP_STATIC', 'GROUP_SCENE', 'GROUP_VOID_STATIC',
     'GROUP_VEHICLE', 'GROUP_BOAT', 'GROUP_BLAST_MODEL', 'GROUP_BLAST_DEBRIS',
     'GROUP_WOOD', 'GROUP_METAL', 'GROUP_GLASS', 'GROUP_PLASTIC', 'GROUP_CARDBOARD',
-    'GROUP_MATERIAL', 'GROUP_MATERIAL_WITHOUT_GLASS',
 )
 
 _PB_DIAG_GROUP_NAMES = (
@@ -341,6 +340,32 @@ def _pb_move_diag(speed, wall):
                 cc_height = float(fn()) if callable(fn) else None
             except Exception:
                 pass
+        stance_diag = {}
+        if owner is not None:
+            try:
+                go = getattr(owner, 'gameObject', None)
+                cmap = getattr(go, '____componentMap__', None) if go is not None else None
+                if isinstance(cmap, dict):
+                    for cname in ('MoveUnit', 'PlayerNormal', 'PhysicsAdapter'):
+                        comp = cmap.get(cname)
+                        if comp is None:
+                            continue
+                        sub = {}
+                        for k in dir(comp):
+                            if k.startswith('__'):
+                                continue
+                            lk = k.lower()
+                            if any(t in lk for t in ('squat', 'crouch', 'stand', 'pose', 'posture', 'wall', 'stuck', 'head', 'ceil', 'paramid2result')):
+                                try:
+                                    v = getattr(comp, k, None)
+                                    if not callable(v):
+                                        sub[k] = repr(v)[:80]
+                                except Exception:
+                                    pass
+                        if sub:
+                            stance_diag[cname] = sub
+            except Exception:
+                pass
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
                     controller_path=st['path'], controller_found=cc is not None,
                     position_writes=st['writes'], error=st['error'],
@@ -350,6 +375,7 @@ def _pb_move_diag(speed, wall):
                     cc_group=getattr(cc, 'group', None) if cc is not None else None,
                     cc_ground_group=getattr(cc, 'groundGroup', None) if cc is not None else None,
                     cc_on_ground=on_ground, cc_can_jump=can_jump, cc_height=cc_height,
+                    stance_diag=stance_diag,
                     physics_groups=st.get('physics_groups', {}))
         data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
