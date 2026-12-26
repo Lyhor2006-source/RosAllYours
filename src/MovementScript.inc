@@ -290,7 +290,11 @@ def _pb_move_wall_filter(cc, orig_filter):
     return terrain
 
 
-_PB_POSE_HOOK_METHODS = ('changePose', 'checkStand', 'checkPoseState', 'checkBreakPose')
+_PB_POSE_HOOK_METHODS = (
+    'changePose', 'onChangePose', 'checkStand', 'checkPoseState', 'checkBreakPose',
+)
+_PB_POSE_HOOK_PREFIXES = ('change', 'switch', 'try', 'req', 'do', 'set', 'enter', 'leave', 'check', 'on')
+_PB_POSE_HOOK_KEYWORDS = ('pose', 'stand', 'squat', 'crouch', 'prone')
 
 
 def _pb_move_install_pose_hooks(player):
@@ -298,7 +302,17 @@ def _pb_move_install_pose_hooks(player):
         return
     st = _PB_MOVE_STATE
     hooks = st.setdefault('pose_hooks', {})
-    for name in _PB_POSE_HOOK_METHODS:
+    names = list(_PB_POSE_HOOK_METHODS)
+    try:
+        for k in dir(player):
+            if k.startswith('__') or k in names:
+                continue
+            lk = k.lower()
+            if lk.startswith(_PB_POSE_HOOK_PREFIXES) and any(kw in lk for kw in _PB_POSE_HOOK_KEYWORDS):
+                names.append(k)
+    except Exception:
+        pass
+    for name in names:
         for cls in type(player).__mro__:
             if cls is object:
                 continue
@@ -312,24 +326,16 @@ def _pb_move_install_pose_hooks(player):
                 def _wrapped(self, *args, **kwargs):
                     cc = _PB_MOVE_STATE.get('cc')
                     saved = _PB_MOVE_STATE.get('saved', {})
-                    swapped = False
-                    prev_filter = None
                     if cc is not None and 'filter' in saved and hasattr(cc, 'filter'):
                         try:
-                            prev_filter = getattr(cc, 'filter')
-                            if prev_filter != saved['filter']:
+                            if getattr(cc, 'filter') != saved['filter']:
                                 setattr(cc, 'filter', saved['filter'])
-                                swapped = True
+                            # Keep orig_filter active for 0.35s so multi-frame standCheckCor
+                            # and prone/crouch transitions finish natively without "Stand locked".
+                            _PB_MOVE_STATE['pose_grace_until'] = time.time() + 0.35
                         except Exception:
                             pass
-                    try:
-                        res = orig_fn(self, *args, **kwargs)
-                    finally:
-                        if swapped and cc is not None:
-                            try:
-                                setattr(cc, 'filter', prev_filter)
-                            except Exception:
-                                pass
+                    res = orig_fn(self, *args, **kwargs)
                     try:
                         log = _PB_MOVE_STATE.setdefault('pose_calls', [])
                         log.append((method_name, repr(args)[:60], repr(res)[:60]))
@@ -460,7 +466,7 @@ def _pb_move_diag(speed, wall):
                     pose_hooks_count=len(st.get('pose_hooks', {})),
                     pose_calls=st.get('pose_calls', []),
                     physics_groups=st.get('physics_groups', {}))
-        data.update(revision='training-probe-4', player_type=type(owner).__name__,
+        data.update(revision='wall-pose-grace-5', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'),
@@ -559,10 +565,11 @@ def _pb_move_tick():
             # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and clear
             # only wall/building/prop groups from cc.filter while preserving GROUP_TERRAIN
             # and all ground/engine bits so jumping, crouching, and terrain stay native.
+            in_pose_grace = now < st.get('pose_grace_until', 0.0)
             if hasattr(cc, 'filter'):
                 if 'filter' not in st['saved']:
                     st['saved']['filter'] = getattr(cc, 'filter')
-                if getattr(cc, 'filter') != terrain_mask:
+                if not in_pose_grace and getattr(cc, 'filter') != terrain_mask:
                     setattr(cc, 'filter', terrain_mask)
             if hasattr(cc, 'group'):
                 cur_grp = getattr(cc, 'group')
