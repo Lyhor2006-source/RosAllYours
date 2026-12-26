@@ -348,25 +348,45 @@ def _pb_move_diag(speed, wall):
             try:
                 go = getattr(owner, 'gameObject', None)
                 cmap = getattr(go, '____componentMap__', None) if go is not None else None
-                if isinstance(cmap, dict):
-                    for cname in ('MoveUnit', 'PlayerNormal', 'PhysicsAdapter'):
-                        comp = cmap.get(cname)
-                        if comp is None:
+                mu = cmap.get('MoveUnit') if isinstance(cmap, dict) else None
+                pn = cmap.get('PlayerNormal') if isinstance(cmap, dict) else None
+                targets = [
+                    ('player', owner),
+                    ('MoveUnit', mu),
+                    ('playerCtrl', getattr(mu, '_playerCtrl', None) if mu is not None else None),
+                    ('PlayerNormal', pn),
+                    ('machine', getattr(pn, 'machine', None) if pn is not None else None),
+                ]
+                if targets[-1][1] is not None:
+                    m = targets[-1][1]
+                    for sn in ('curState', '_curState', 'currentState', 'activeState', 'cur_state'):
+                        sv = getattr(m, sn, None)
+                        if sv is not None:
+                            targets.append(('curState', sv))
+                            break
+                keys = ('stand', 'squat', 'crouch', 'prone', 'pose', 'posture', 'lock', 'head', 'ceil', 'sweep', 'height', 'wall')
+                for tname, obj in targets:
+                    if obj is None:
+                        continue
+                    sub = {}
+                    methods = []
+                    for k in dir(obj):
+                        if k.startswith('__'):
                             continue
-                        sub = {}
-                        for k in dir(comp):
-                            if k.startswith('__'):
-                                continue
-                            lk = k.lower()
-                            if any(t in lk for t in ('squat', 'crouch', 'stand', 'pose', 'posture', 'wall', 'stuck', 'head', 'ceil', 'paramid2result')):
-                                try:
-                                    v = getattr(comp, k, None)
-                                    if not callable(v):
-                                        sub[k] = repr(v)[:80]
-                                except Exception:
-                                    pass
-                        if sub:
-                            stance_diag[cname] = sub
+                        lk = k.lower()
+                        if any(t in lk for t in keys):
+                            try:
+                                v = getattr(obj, k, None)
+                                if callable(v):
+                                    methods.append(k)
+                                else:
+                                    sub[k] = repr(v)[:60]
+                            except Exception:
+                                pass
+                    if methods:
+                        sub['_methods'] = methods[:25]
+                    if sub:
+                        stance_diag[tname] = sub
             except Exception:
                 pass
         data = dict(timestamp=now, speed_scale=speed, wall_requested=wall,
