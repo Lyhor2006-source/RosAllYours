@@ -74,11 +74,11 @@ class FlyScriptTests(unittest.TestCase):
                 exec(compile(source, str(SCRIPT), 'exec'), ns, ns)
                 self.assertEqual(len(callbacks), 1)
 
-                # Initial tick acquires anchor, zeroes gravity/verticalVelocity, and clears filter for underground
+                # Initial tick (hover, Wall Hack OFF) acquires anchor, zeroes gravity, keeps collision solid
                 callbacks.pop(0)[1]()
                 self.assertAlmostEqual(cc.getGravity(), 0.0)
                 self.assertAlmostEqual(cc.verticalVelocity, 0.0)
-                self.assertEqual((cc.filter, cc.group), (0, 2))
+                self.assertEqual((cc.filter, cc.group), (0xFF, 2))
                 self.assertAlmostEqual(cc.position.y, 10.0)
 
                 # Idle hover keeps exact altitude even if engine pulled y down
@@ -87,21 +87,29 @@ class FlyScriptTests(unittest.TestCase):
                 callbacks.pop(0)[1]()
                 self.assertAlmostEqual(cc.position.y, 10.0)
 
-                # Hold UP (+1.0) at vspeed=40 -> climbs +4.0 in 0.1s
+                # Hold UP (+1.0) at vspeed=40 -> clears filter while ascending and climbs +4.0 in 0.1s
                 write_cfg(True, 20.0, 1.0, 40.0)
                 fake_now[0] += 0.1
                 callbacks.pop(0)[1]()
+                self.assertEqual((cc.filter, cc.group), (0, 2))
                 self.assertAlmostEqual(cc.position.y, 14.0, places=4)
                 self.assertAlmostEqual(cc.position.z, 0.0, places=4)
 
-                # Hold DOWN (-1.0) at vspeed=40 while moving -> dives -4.0 and adds excess +1.4 on Z
+                # Hold DOWN (-1.0) at vspeed=40 while moving -> clears filter, dives -4.0, adds excess +1.4 on Z
                 write_cfg(True, 20.0, -1.0, 40.0)
                 cc._walk = FakeVec3(0.0, 0.0, 6.0)
                 fake_now[0] += 0.1
                 callbacks.pop(0)[1]()
+                self.assertEqual((cc.filter, cc.group), (0, 2))
                 self.assertAlmostEqual(cc.position.y, 10.0, places=4)
                 self.assertAlmostEqual(cc.position.z, 1.4, places=4)
                 self.assertAlmostEqual(cc.verticalVelocity, 0.0)
+
+                # Release back to hover (Wall Hack OFF) -> restores solid wall/object collision
+                write_cfg(True, 20.0, 0.0, 40.0)
+                fake_now[0] += 0.05
+                callbacks.pop(0)[1]()
+                self.assertEqual((cc.filter, cc.group), (0xFF, 2))
 
                 # Disable restores original gravity and collision filter
                 write_cfg(False)

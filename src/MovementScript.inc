@@ -37,20 +37,23 @@ def _pb_move_read_cfg():
             vals = f.read().split()
         if len(vals) < 81:
             st['config_status'] = 'short-or-stale'
-            return (1.0, False, False)
+            return (1.0, False, False, 0.0)
         age = time.time() - float(vals[42])
         if not (0.0 <= age <= 5.0):
             st['config_status'] = 'short-or-stale'
-            return (1.0, False, False)
+            return (1.0, False, False, 0.0)
         speed = float(vals[79])
         if math.isnan(speed) or math.isinf(speed) or speed <= 0:
             speed = 1.0
         fly_on = len(vals) >= 83 and float(vals[82]) >= 0.5
+        fly_vert = float(vals[84]) if len(vals) >= 85 else 0.0
+        if math.isnan(fly_vert) or math.isinf(fly_vert):
+            fly_vert = 0.0
         st['config_status'] = 'fresh'
-        return (max(1.0, min(100.0, speed)), float(vals[80]) >= 0.5, fly_on)
+        return (max(1.0, min(100.0, speed)), float(vals[80]) >= 0.5, fly_on, fly_vert)
     except Exception as exc:
         st['config_status'] = 'read-error: %s' % exc
-        return (1.0, False, False)
+        return (1.0, False, False, 0.0)
 
 
 _PB_MOVE_SKIP_SUBSTRS = (
@@ -417,7 +420,8 @@ def _pb_move_fast_resolve(player, path):
 def _pb_move_tick():
     st = _PB_MOVE_STATE
     st['ticks'] = st.get('ticks', 0) + 1
-    speed, wall, fly_on = _pb_move_read_cfg()
+    speed, wall, fly_on, fly_vert = _pb_move_read_cfg()
+    fly_vert_active = fly_on and abs(fly_vert) > 1e-3
     now = time.time()
     previous = st['last_tick']
     st['last_tick'] = now
@@ -458,7 +462,7 @@ def _pb_move_tick():
         if cc is None:
             st['error'] = 'local Character with position/getWalkDirection unavailable'
             return
-        if not wall and not fly_on:
+        if not wall and not fly_vert_active:
             _pb_move_restore()
         walk_obj = cc.getWalkDirection()
         velocity = _pb_move_xyz(walk_obj)
@@ -469,7 +473,7 @@ def _pb_move_tick():
         orig_filter = st['saved'].get('filter', getattr(cc, 'filter', 0)) if wall else 0
         terrain_mask = _pb_move_wall_filter(cc, orig_filter) if wall else 0
         st['last_terrain_mask'] = terrain_mask
-        if wall and not fly_on:
+        if wall and not fly_vert_active:
             # Native PhysX terrain-only Wall Hack (0x00daa4e0):
             # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and clear
             # only wall/building/prop groups from cc.filter while preserving GROUP_TERRAIN

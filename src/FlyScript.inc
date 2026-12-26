@@ -35,11 +35,12 @@ def _pb_fly_read_cfg():
             vals = f.read().split()
         if len(vals) < 84:
             st['config_status'] = 'short-or-stale'
-            return (False, 12.0, 0.0, 25.0)
+            return (False, 12.0, 0.0, 25.0, False)
         age = time.time() - float(vals[42])
         if not (0.0 <= age <= 5.0):
             st['config_status'] = 'short-or-stale'
-            return (False, 12.0, 0.0, 25.0)
+            return (False, 12.0, 0.0, 25.0, False)
+        wall_on = float(vals[80]) >= 0.5
         enabled = float(vals[82]) >= 0.5
         speed = float(vals[83])
         if math.isnan(speed) or math.isinf(speed) or speed <= 0.0:
@@ -51,10 +52,10 @@ def _pb_fly_read_cfg():
         if math.isnan(vspeed) or math.isinf(vspeed) or vspeed <= 0.0:
             vspeed = 25.0
         st['config_status'] = 'fresh'
-        return (enabled, max(1.0, min(100.0, speed)), max(-1.0, min(1.0, vert)), max(1.0, min(150.0, vspeed)))
+        return (enabled, max(1.0, min(100.0, speed)), max(-1.0, min(1.0, vert)), max(1.0, min(150.0, vspeed)), wall_on)
     except Exception as exc:
         st['config_status'] = 'read-error: %s' % exc
-        return (False, 12.0, 0.0, 25.0)
+        return (False, 12.0, 0.0, 25.0, False)
 
 
 _PB_FLY_SKIP_SUBSTRS = (
@@ -265,10 +266,61 @@ def _pb_fly_fast_resolve(player, path):
     return None
 
 
+def _pb_fly_wall_clamp(px, py, pz, dx, dz, exclude_group=0):
+    dist = math.hypot(dx, dz)
+    if dist <= 0.45:
+        return (dx, dz)
+    try:
+        import math3d
+        sc = None
+        try:
+            import world
+            scene = world.get_active_scene()
+            sc = getattr(scene, 'scene_col', None) if scene is not None else None
+        except Exception:
+            pass
+        if sc is None:
+            try:
+                import scene_col as sc
+            except Exception:
+                return (dx, dz)
+        hit_fn = getattr(sc, 'hit_by_ray', None)
+        if not callable(hit_fn):
+            return (dx, dz)
+        ux, uz = dx / dist, dz / dist
+        sv = math3d.vector(px + ux * 0.45, py, pz + uz * 0.45)
+        ev = math3d.vector(px + dx, py, pz + dz)
+        try:
+            res = hit_fn(sv, ev, 0, int(exclude_group), 0) if exclude_group else hit_fn(sv, ev)
+        except TypeError:
+            res = hit_fn(sv, ev)
+        if res and res[0] and res[1] is not None:
+            hpt = _pb_fly_xyz(res[1])
+            hnrm = _pb_fly_xyz(res[2]) if (len(res) > 2 and res[2] is not None) else (0.0, 0.0, 0.0)
+            frac = float(res[3]) if (len(res) > 3 and res[3] is not None) else 1.0
+            if frac >= 0.02 and hnrm[1] < 0.55:
+                hx_dist = math.hypot(hpt[0] - px, hpt[2] - pz)
+                safe = max(0.0, hx_dist - 0.45)
+                return (ux * safe, uz * safe)
+    except Exception:
+        pass
+    return (dx, dz)
+
+
+def _pb_fly_restore_col(cc, st):
+    saved_col = st.setdefault('saved_col', {})
+    for name, val in list(saved_col.items()):
+        try:
+            setattr(cc, name, val)
+        except Exception:
+            pass
+        saved_col.pop(name, None)
+
+
 def _pb_fly_tick():
     st = _PB_FLY_STATE
     st['ticks'] = st.get('ticks', 0) + 1
-    enabled, speed, vert, vspeed = _pb_fly_read_cfg()
+    enabled, speed, vert, vspeed, wall_on = _pb_fly_read_cfg()
     now = time.time()
     previous = st['last_tick']
     st['last_tick'] = now
@@ -312,26 +364,31 @@ def _pb_fly_tick():
             except Exception:
                 pass
 
-        # Clear collision filter (keeping group != 0 so bit 16 stays set) so pressing
-        # DOWN descends cleanly underground and UP ascends right back through floors/terrain.
+        # Only clear cc.filter while actively ascending/descending (Up/Down pressed)
+        # so Down goes underground and Up returns through floors/terrain. When hovering
+        # or moving horizontally with Wall Hack OFF, keep collision solid so Fly does
+        # not walk through walls or objects unless Wall Hack is enabled.
         saved_col = st.setdefault('saved_col', {})
-        if hasattr(cc, 'filter'):
-            try:
-                if 'filter' not in saved_col:
-                    saved_col['filter'] = getattr(cc, 'filter')
-                if getattr(cc, 'filter') != 0:
-                    setattr(cc, 'filter', 0)
-            except Exception:
-                pass
-        if hasattr(cc, 'group'):
-            try:
-                cur_grp = getattr(cc, 'group')
-                if cur_grp == 0:
-                    if 'group' not in saved_col:
-                        saved_col['group'] = cur_grp
-                    setattr(cc, 'group', 1)
-            except Exception:
-                pass
+        if abs(vert) > 1e-3:
+            if hasattr(cc, 'filter'):
+                try:
+                    if 'filter' not in saved_col:
+                        saved_col['filter'] = getattr(cc, 'filter')
+                    if getattr(cc, 'filter') != 0:
+                        setattr(cc, 'filter', 0)
+                except Exception:
+                    pass
+            if hasattr(cc, 'group'):
+                try:
+                    cur_grp = getattr(cc, 'group')
+                    if cur_grp == 0:
+                        if 'group' not in saved_col:
+                            saved_col['group'] = cur_grp
+                        setattr(cc, 'group', 1)
+                except Exception:
+                    pass
+        elif not wall_on and saved_col:
+            _pb_fly_restore_col(cc, st)
 
         position = cc.position
         px, py, pz = _pb_fly_xyz(position)
@@ -347,6 +404,9 @@ def _pb_fly_tick():
         extra = max(0.0, speed - horiz) * dt if (horiz > 1e-3 and dt > 0.0) else 0.0
         dx = (vx / horiz) * extra if extra > 0.0 else 0.0
         dz = (vz / horiz) * extra if extra > 0.0 else 0.0
+        if not wall_on and extra > 0.45:
+            excl = saved_col.get('group', getattr(cc, 'group', 0))
+            dx, dz = _pb_fly_wall_clamp(px, py, pz, dx, dz, exclude_group=excl)
         dy = vert * vspeed * dt if (abs(vert) > 1e-3 and dt > 0.0) else 0.0
         target = (px + dx, ay + dy, pz + dz)
 
