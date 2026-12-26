@@ -114,8 +114,8 @@ class MovementTests(unittest.TestCase):
             self.cfg(1, True)
             self.tick()
             self.tick(.05)
-            # Clears only wall/prop bits (4|8|32768), keeping TERRAIN (1), AVATAR (16), DIRT (512), GRASS (8192)
-            self.assertEqual((self.cc.filter, self.cc.group), (1 | 16 | 512 | 8192, 2))
+            # Collides ONLY with GROUP_TERRAIN (1), so ALL walls/objects pass through while ground stays solid
+            self.assertEqual((self.cc.filter, self.cc.group), (1, 2))
             self.assertEqual((self.cc.position.x, self.cc.position.y, self.cc.position.z), (10, 20, 30))
             self.cfg(1, False)
             self.tick(.05)
@@ -133,6 +133,8 @@ class MovementTests(unittest.TestCase):
             def changePose(self, pose):
                 seen_filters.append(('changePose', cc.filter))
                 return self.checkStand()
+            def setCameraPitchWithNewPose(self, pitch, pose):
+                seen_filters.append(('camera', cc.filter))
         pm = types.ModuleType('PhysicsMask')
         pm.GROUP_TERRAIN = 1
         pm.GROUP_STATIC = 4
@@ -147,16 +149,19 @@ class MovementTests(unittest.TestCase):
         with patch.dict(sys.modules, {'PhysicsMask': pm}):
             self.cfg(1, True)
             self.tick()
-            self.assertEqual(self.cc.filter, 1 | 16 | 512 | 8192)
+            self.assertEqual(self.cc.filter, 1)
+            # Moving the camera must NOT trigger pose grace or restore orig_filter
+            self.player.setCameraPitchWithNewPose(0.5, 0)
+            self.assertEqual(self.cc.filter, 1)
             # Calling changePose / checkStand restores orig_filter for 0.35s grace window
             # (covering multi-frame standCheckCor), then re-applies wall filter after 0.35s
             self.assertTrue(self.player.changePose(0))
-            self.assertEqual(seen_filters, [('changePose', orig), ('checkStand', orig)])
+            self.assertEqual(seen_filters, [('camera', 1), ('changePose', orig), ('checkStand', orig)])
             self.assertEqual(self.cc.filter, orig)
             self.tick(0.1)
             self.assertEqual(self.cc.filter, orig)
             self.tick(0.3)
-            self.assertEqual(self.cc.filter, 1 | 16 | 512 | 8192)
+            self.assertEqual(self.cc.filter, 1)
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
@@ -257,7 +262,7 @@ class MovementTests(unittest.TestCase):
         self.cfg(2, True)
         self.tick()
         data = json.loads((self.directory / 'movement-state.json').read_text())
-        self.assertEqual(data['revision'], 'wall-pose-grace-5')
+        self.assertEqual(data['revision'], 'wall-pose-grace-6')
         self.assertEqual(data['config_status'], 'fresh')
         self.assertEqual(data['player_type'], 'NativePlayer')
         self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))

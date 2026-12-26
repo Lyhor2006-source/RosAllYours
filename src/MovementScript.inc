@@ -276,25 +276,12 @@ def _pb_move_wall_filter(cc, orig_filter):
     terrain = groups.get('GROUP_TERRAIN', 0)
     if not terrain:
         terrain = _pb_move_pos_int(getattr(cc, 'groundGroup', 0))
-    if not terrain:
-        return 0
-    clear_mask = 0
-    for name in _PB_WALL_CLEAR_NAMES:
-        clear_mask |= groups.get(name, 0)
-    clear_mask &= ~terrain
-    orig = _pb_move_pos_int(orig_filter)
-    if orig and clear_mask:
-        candidate = (orig & ~clear_mask) | terrain
-        if candidate != orig:
-            return candidate
     return terrain
 
 
 _PB_POSE_HOOK_METHODS = (
     'changePose', 'onChangePose', 'checkStand', 'checkPoseState', 'checkBreakPose',
 )
-_PB_POSE_HOOK_PREFIXES = ('change', 'switch', 'try', 'req', 'do', 'set', 'enter', 'leave', 'check', 'on')
-_PB_POSE_HOOK_KEYWORDS = ('pose', 'stand', 'squat', 'crouch', 'prone')
 
 
 def _pb_move_install_pose_hooks(player):
@@ -302,17 +289,7 @@ def _pb_move_install_pose_hooks(player):
         return
     st = _PB_MOVE_STATE
     hooks = st.setdefault('pose_hooks', {})
-    names = list(_PB_POSE_HOOK_METHODS)
-    try:
-        for k in dir(player):
-            if k.startswith('__') or k in names:
-                continue
-            lk = k.lower()
-            if lk.startswith(_PB_POSE_HOOK_PREFIXES) and any(kw in lk for kw in _PB_POSE_HOOK_KEYWORDS):
-                names.append(k)
-    except Exception:
-        pass
-    for name in names:
+    for name in _PB_POSE_HOOK_METHODS:
         for cls in type(player).__mro__:
             if cls is object:
                 continue
@@ -466,7 +443,7 @@ def _pb_move_diag(speed, wall):
                     pose_hooks_count=len(st.get('pose_hooks', {})),
                     pose_calls=st.get('pose_calls', []),
                     physics_groups=st.get('physics_groups', {}))
-        data.update(revision='wall-pose-grace-5', player_type=type(owner).__name__,
+        data.update(revision='wall-pose-grace-6', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'),
