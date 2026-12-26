@@ -282,6 +282,7 @@ def _pb_move_wall_filter(cc, orig_filter):
 _PB_POSE_HOOK_METHODS = (
     'changePose', 'onChangePose', 'checkStand', 'checkPoseState', 'checkBreakPose',
 )
+_PB_LOCK_SUPPRESS_METHODS = ('onEnterLockArea',)
 
 
 def _pb_move_install_pose_hooks(player):
@@ -289,7 +290,7 @@ def _pb_move_install_pose_hooks(player):
         return
     st = _PB_MOVE_STATE
     hooks = st.setdefault('pose_hooks', {})
-    for name in _PB_POSE_HOOK_METHODS:
+    for name in _PB_POSE_HOOK_METHODS + _PB_LOCK_SUPPRESS_METHODS:
         for cls in type(player).__mro__:
             if cls is object:
                 continue
@@ -299,11 +300,22 @@ def _pb_move_install_pose_hooks(player):
             orig = cls_dict[name]
             if not callable(orig) or getattr(orig, '_pb_move_pose_wrapped', False):
                 break
-            def _make_wrapper(orig_fn, method_name):
+            suppress_while_wall = name in _PB_LOCK_SUPPRESS_METHODS
+            def _make_wrapper(orig_fn, method_name, suppress_wall):
                 def _wrapped(self, *args, **kwargs):
                     cc = _PB_MOVE_STATE.get('cc')
                     saved = _PB_MOVE_STATE.get('saved', {})
-                    if cc is not None and 'filter' in saved and hasattr(cc, 'filter'):
+                    wall_active = (cc is not None and 'filter' in saved)
+                    if suppress_wall and wall_active:
+                        try:
+                            log = _PB_MOVE_STATE.setdefault('pose_calls', [])
+                            log.append((method_name + ':suppressed', repr(args)[:60], 'None'))
+                            if len(log) > 12:
+                                del log[:-12]
+                        except Exception:
+                            pass
+                        return None
+                    if wall_active and hasattr(cc, 'filter'):
                         try:
                             if getattr(cc, 'filter') != saved['filter']:
                                 setattr(cc, 'filter', saved['filter'])
@@ -324,7 +336,7 @@ def _pb_move_install_pose_hooks(player):
                 _wrapped._pb_move_pose_wrapped = True
                 return _wrapped
             try:
-                setattr(cls, name, _make_wrapper(orig, name))
+                setattr(cls, name, _make_wrapper(orig, name, suppress_while_wall))
                 hooks[(cls, name)] = orig
             except Exception:
                 pass

@@ -333,16 +333,21 @@ static void InstallTouchHook(void) {
     UIView* _flyToggleBtn;
     UILabel* _flyToggleLabel;
     UIView* _flyToggleDot;
+    UIView* _wallToggleBtn;
+    UILabel* _wallToggleLabel;
+    UIView* _wallToggleDot;
     UIView* _flyRockerView;
     UIView* _flyUpBtn;
     UIView* _flyDownBtn;
     UIView* _flyMidDot;
     CGRect _flyHudRect;
     CGRect _flyToggleRect;
+    CGRect _wallToggleRect;
     CGRect _flyUpRect;
     CGRect _flyDownRect;
     BOOL _draggingFlyHud;
     BOOL _flyTouchOnToggle;
+    BOOL _wallTouchOnToggle;
     BOOL _flyMovedSinceDown;
     CGPoint _flyHudDragOrigin;
     int _flyHoldDir; // -1=down, 0=hover, +1=up
@@ -403,6 +408,7 @@ static void InstallTouchHook(void) {
     _draggingSpectator = NO;
     _draggingFlyHud = NO;
     _flyTouchOnToggle = NO;
+    _wallTouchOnToggle = NO;
     _flyMovedSinceDown = NO;
     if (_flyHoldDir != 0) {
         [self setFlyHoldDirection:0];
@@ -473,13 +479,49 @@ static void InstallTouchHook(void) {
             ? [UIColor colorWithRed:0.75 green:0.46 blue:1.0 alpha:1.0]
             : [UIColor colorWithWhite:0.55 alpha:0.45];
     }
+
+    const BOOL wallOn = gPoseidonModel.wallWalkEnabled ? YES : NO;
+    if (_wallToggleBtn) {
+        _wallToggleBtn.backgroundColor = wallOn
+            ? [UIColor colorWithRed:0.07 green:0.17 blue:0.24 alpha:0.94]
+            : [UIColor colorWithRed:0.06 green:0.065 blue:0.09 alpha:0.86];
+        _wallToggleBtn.layer.borderColor = (wallOn
+            ? [UIColor colorWithRed:0.22 green:0.74 blue:0.97 alpha:0.95]
+            : [UIColor colorWithWhite:1.0 alpha:0.18]).CGColor;
+        _wallToggleBtn.layer.shadowColor = (wallOn
+            ? [UIColor colorWithRed:0.22 green:0.74 blue:0.97 alpha:1.0]
+            : [UIColor blackColor]).CGColor;
+        _wallToggleBtn.layer.shadowOpacity = wallOn ? 0.68f : 0.35f;
+    }
+    if (_wallToggleLabel) {
+        _wallToggleLabel.textColor = wallOn
+            ? [UIColor colorWithRed:0.65 green:0.91 blue:1.0 alpha:1.0]
+            : [UIColor colorWithWhite:0.72 alpha:0.78];
+    }
+    if (_wallToggleDot) {
+        _wallToggleDot.backgroundColor = wallOn
+            ? [UIColor colorWithRed:0.22 green:0.78 blue:1.0 alpha:1.0]
+            : [UIColor colorWithWhite:0.55 alpha:0.45];
+    }
+}
+
+- (BOOL)pointInFloatingBar:(CGPoint)point {
+    if (!(gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled || gPoseidonModel.wallWalkEnabled)) {
+        return NO;
+    }
+    if (!CGRectIsNull(_flyToggleRect) && CGRectContainsPoint(_flyToggleRect, point)) return YES;
+    if (!CGRectIsNull(_wallToggleRect) && CGRectContainsPoint(_wallToggleRect, point)) return YES;
+    if (gPoseidonModel.flyEnabled) {
+        if (!CGRectIsNull(_flyUpRect) && CGRectContainsPoint(_flyUpRect, point)) return YES;
+        if (!CGRectIsNull(_flyDownRect) && CGRectContainsPoint(_flyDownRect, point)) return YES;
+    }
+    return NO;
 }
 
 - (UIView*)hitTest:(CGPoint)point withEvent:(UIEvent*)event {
     const bool onCounter = gPoseidonModel.espSpectatorCount && CGRectContainsPoint(_spectatorRect, point);
-    const bool onFly = (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled) &&
-                       !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
-    return (gPoseidonModel.menuOpen || onCounter || onFly) ? self : nil;
+    const bool onBar = [self pointInFloatingBar:point];
+    return (gPoseidonModel.menuOpen || onCounter || onBar) ? self : nil;
 }
 
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
@@ -487,16 +529,15 @@ static void InstallTouchHook(void) {
     UITouch* t = touches.anyObject;
     if (!t) return;
     CGPoint point = [t locationInView:self];
-    const BOOL onFly = (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled) &&
-                       !CGRectIsNull(_flyHudRect) && CGRectContainsPoint(_flyHudRect, point);
-    if (onFly) {
+    if ([self pointInFloatingBar:point]) {
         _activeTouch = t;
         _touchStart = point;
         _touchLast = point;
         _touchLastTime = t.timestamp;
         _flyMovedSinceDown = NO;
-        _flyTouchOnToggle = CGRectContainsPoint(_flyToggleRect, point);
-        if (_flyTouchOnToggle) {
+        _flyTouchOnToggle = !CGRectIsNull(_flyToggleRect) && CGRectContainsPoint(_flyToggleRect, point);
+        _wallTouchOnToggle = !CGRectIsNull(_wallToggleRect) && CGRectContainsPoint(_wallToggleRect, point);
+        if (_flyTouchOnToggle || _wallTouchOnToggle) {
             _draggingFlyHud = YES;
             _flyHudDragOrigin = _flyHudRect.origin;
         } else if (gPoseidonModel.flyEnabled && CGRectContainsPoint(_flyUpRect, point)) {
@@ -585,16 +626,22 @@ static void InstallTouchHook(void) {
 
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
     if (!_imguiReady || !_activeTouch || ![touches containsObject:_activeTouch]) return;
-    if (_draggingFlyHud || _flyHoldDir != 0 || _flyTouchOnToggle) {
-        const BOOL wasTapOnToggle = _flyTouchOnToggle && !_flyMovedSinceDown;
+    if (_draggingFlyHud || _flyHoldDir != 0 || _flyTouchOnToggle || _wallTouchOnToggle) {
+        const BOOL wasTapOnFly = _flyTouchOnToggle && !_flyMovedSinceDown;
+        const BOOL wasTapOnWall = _wallTouchOnToggle && !_flyMovedSinceDown;
         const BOOL wasDragging = _draggingFlyHud && _flyMovedSinceDown;
         _activeTouch = nil;
         _draggingFlyHud = NO;
         _flyTouchOnToggle = NO;
+        _wallTouchOnToggle = NO;
         _flyMovedSinceDown = NO;
-        if (wasTapOnToggle) {
+        if (wasTapOnFly) {
             gPoseidonModel.flyEnabled = !gPoseidonModel.flyEnabled;
             [self setFlyHoldDirection:0];
+            [self refreshFlyToggleAppearance];
+            ui::SyncConfig(gPoseidonModel);
+        } else if (wasTapOnWall) {
+            gPoseidonModel.wallWalkEnabled = !gPoseidonModel.wallWalkEnabled;
             [self refreshFlyToggleAppearance];
             ui::SyncConfig(gPoseidonModel);
         } else {
@@ -700,6 +747,7 @@ static void InstallTouchHook(void) {
         if (_flyHudView && !_flyHudView.hidden) _flyHudView.hidden = YES;
         _flyHudRect = CGRectNull;
         _flyToggleRect = CGRectNull;
+        _wallToggleRect = CGRectNull;
         _flyUpRect = CGRectNull;
         _flyDownRect = CGRectNull;
         if (_flyHoldDir != 0 || gPoseidonModel.flyVertical != 0.0f) {
@@ -713,9 +761,10 @@ static void InstallTouchHook(void) {
     const CGFloat rockerH = 104.f;
     const CGFloat gap = 8.f;
     const BOOL showArrows = gPoseidonModel.flyEnabled ? YES : NO;
-    const CGFloat hudW = orbD;
+    const CGFloat hudW = orbD * 2.f + gap;
     const CGFloat hudH = showArrows ? (orbD + gap + rockerH) : orbD;
-    const CGFloat rockerX = (hudW - rockerW) * 0.5f;
+    const CGFloat wallX = orbD + gap;
+    const CGFloat rockerX = (orbD - rockerW) * 0.5f;
     const CGFloat rockerY = orbD + gap;
 
     if (!_flyHudView) {
@@ -723,7 +772,7 @@ static void InstallTouchHook(void) {
         _flyHudView.userInteractionEnabled = NO;
         _flyHudView.backgroundColor = [UIColor clearColor];
 
-        // Top circular 0xposeidon FLY orb (tap to toggle Fly ON/OFF, drag to reposition)
+        // Top-left circular 0xposeidon FLY orb (tap to toggle Fly ON/OFF, drag to reposition)
         _flyToggleBtn = [[UIView alloc] initWithFrame:CGRectMake(0.f, 0.f, orbD, orbD)];
         _flyToggleBtn.userInteractionEnabled = NO;
         _flyToggleBtn.layer.cornerRadius = orbD * 0.5f;
@@ -741,6 +790,25 @@ static void InstallTouchHook(void) {
         _flyToggleLabel.font = [UIFont monospacedSystemFontOfSize:11.f weight:UIFontWeightBold];
         [_flyToggleBtn addSubview:_flyToggleLabel];
         [_flyHudView addSubview:_flyToggleBtn];
+
+        // Top-right circular 0xposeidon WALL orb (tap to toggle Wall Hack ON/OFF, drag to reposition)
+        _wallToggleBtn = [[UIView alloc] initWithFrame:CGRectMake(wallX, 0.f, orbD, orbD)];
+        _wallToggleBtn.userInteractionEnabled = NO;
+        _wallToggleBtn.layer.cornerRadius = orbD * 0.5f;
+        _wallToggleBtn.layer.borderWidth = 1.5f;
+        _wallToggleBtn.layer.shadowRadius = 9.f;
+        _wallToggleBtn.layer.shadowOffset = CGSizeMake(0, 2);
+
+        _wallToggleDot = [[UIView alloc] initWithFrame:CGRectMake((orbD - 5.f) * 0.5f, 8.f, 5.f, 5.f)];
+        _wallToggleDot.layer.cornerRadius = 2.5f;
+        [_wallToggleBtn addSubview:_wallToggleDot];
+
+        _wallToggleLabel = [[UILabel alloc] initWithFrame:CGRectMake(0.f, 16.f, orbD, 20.f)];
+        _wallToggleLabel.text = @"WALL";
+        _wallToggleLabel.textAlignment = NSTextAlignmentCenter;
+        _wallToggleLabel.font = [UIFont monospacedSystemFontOfSize:10.f weight:UIFontWeightBold];
+        [_wallToggleBtn addSubview:_wallToggleLabel];
+        [_flyHudView addSubview:_wallToggleBtn];
 
         // Bespoke vertical obsidian-glass altitude rocker capsule
         _flyRockerView = [[UIView alloc] initWithFrame:CGRectMake(rockerX, rockerY, rockerW, rockerH)];
@@ -822,8 +890,9 @@ static void InstallTouchHook(void) {
     model.flyHudY = (float)std::clamp(y, sa.top, maxY);
     _flyHudRect = CGRectMake(model.flyHudX, model.flyHudY, hudW, hudH);
     _flyToggleRect = CGRectMake(model.flyHudX, model.flyHudY, orbD, orbD);
-    _flyUpRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY - 2.f, hudW + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
-    _flyDownRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY + rockerH * 0.5f, hudW + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
+    _wallToggleRect = CGRectMake(model.flyHudX + wallX, model.flyHudY, orbD, orbD);
+    _flyUpRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY - 2.f, orbD + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
+    _flyDownRect = showArrows ? CGRectMake(model.flyHudX - 4.f, model.flyHudY + rockerY + rockerH * 0.5f, orbD + 8.f, rockerH * 0.5f + 2.f) : CGRectNull;
     if (!CGRectEqualToRect(_flyHudView.frame, _flyHudRect)) _flyHudView.frame = _flyHudRect;
     if (_flyHudView.hidden) _flyHudView.hidden = NO;
 }
@@ -892,7 +961,7 @@ static void InstallTouchHook(void) {
         const bool wantCounter = authorized && gPoseidonModel.espSpectatorCount &&
                                  (specCount > 0 || gPoseidonModel.menuOpen);
         [self updateSpectatorCounter:wantCounter count:specCount];
-        const bool wantFlyHud = authorized && (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled);
+        const bool wantFlyHud = authorized && (gPoseidonModel.showFlyIcon || gPoseidonModel.flyEnabled || gPoseidonModel.wallWalkEnabled);
         [self updateFlyHud:wantFlyHud];
         const bool wantOverlayDraw = gPoseidonModel.menuOpen || (authorized && (hasDrawableEsp || hasLoot || wantFov));
         if (!wantOverlayDraw && _clearedIdle) {
