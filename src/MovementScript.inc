@@ -290,6 +290,64 @@ def _pb_move_wall_filter(cc, orig_filter):
     return terrain
 
 
+_PB_POSE_HOOK_METHODS = ('changePose', 'checkStand', 'checkPoseState', 'checkBreakPose')
+
+
+def _pb_move_install_pose_hooks(player):
+    if player is None:
+        return
+    st = _PB_MOVE_STATE
+    hooks = st.setdefault('pose_hooks', {})
+    for name in _PB_POSE_HOOK_METHODS:
+        for cls in type(player).__mro__:
+            if cls is object:
+                continue
+            cls_dict = getattr(cls, '__dict__', None)
+            if not cls_dict or name not in cls_dict:
+                continue
+            orig = cls_dict[name]
+            if not callable(orig) or getattr(orig, '_pb_move_pose_wrapped', False):
+                break
+            def _make_wrapper(orig_fn, method_name):
+                def _wrapped(self, *args, **kwargs):
+                    cc = _PB_MOVE_STATE.get('cc')
+                    saved = _PB_MOVE_STATE.get('saved', {})
+                    swapped = False
+                    prev_filter = None
+                    if cc is not None and 'filter' in saved and hasattr(cc, 'filter'):
+                        try:
+                            prev_filter = getattr(cc, 'filter')
+                            if prev_filter != saved['filter']:
+                                setattr(cc, 'filter', saved['filter'])
+                                swapped = True
+                        except Exception:
+                            pass
+                    try:
+                        res = orig_fn(self, *args, **kwargs)
+                    finally:
+                        if swapped and cc is not None:
+                            try:
+                                setattr(cc, 'filter', prev_filter)
+                            except Exception:
+                                pass
+                    try:
+                        log = _PB_MOVE_STATE.setdefault('pose_calls', [])
+                        log.append((method_name, repr(args)[:60], repr(res)[:60]))
+                        if len(log) > 12:
+                            del log[:-12]
+                    except Exception:
+                        pass
+                    return res
+                _wrapped._pb_move_pose_wrapped = True
+                return _wrapped
+            try:
+                setattr(cls, name, _make_wrapper(orig, name))
+                hooks[(cls, name)] = orig
+            except Exception:
+                pass
+            break
+
+
 def _pb_move_restore():
     st = _PB_MOVE_STATE
     cc = st['cc']
@@ -399,6 +457,8 @@ def _pb_move_diag(speed, wall):
                     cc_ground_group=getattr(cc, 'groundGroup', None) if cc is not None else None,
                     cc_on_ground=on_ground, cc_can_jump=can_jump, cc_height=cc_height,
                     stance_diag=stance_diag,
+                    pose_hooks_count=len(st.get('pose_hooks', {})),
+                    pose_calls=st.get('pose_calls', []),
                     physics_groups=st.get('physics_groups', {}))
         data.update(revision='training-probe-4', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
@@ -494,6 +554,7 @@ def _pb_move_tick():
         terrain_mask = _pb_move_wall_filter(cc, orig_filter) if wall else 0
         st['last_terrain_mask'] = terrain_mask
         if wall and not fly_vert_active:
+            _pb_move_install_pose_hooks(player)
             # Native PhysX terrain-only Wall Hack (0x00daa4e0):
             # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and clear
             # only wall/building/prop groups from cc.filter while preserving GROUP_TERRAIN

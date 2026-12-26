@@ -120,6 +120,38 @@ class MovementTests(unittest.TestCase):
             self.cfg(1, False)
             self.tick(.05)
             self.assertEqual((self.cc.filter, self.cc.group), (1 | 4 | 8 | 16 | 512 | 8192 | 32768, 2))
+
+    def test_pose_hooks_temporarily_restore_filter_during_checkStand_and_changePose(self):
+        seen_filters = []
+        cc = self.cc
+        class PosePlayer:
+            def __init__(self, go):
+                self.gameObject = go
+            def checkStand(self):
+                seen_filters.append(('checkStand', cc.filter))
+                return cc.filter == (1 | 4 | 8 | 16 | 512 | 8192 | 32768)
+            def changePose(self, pose):
+                seen_filters.append(('changePose', cc.filter))
+                return self.checkStand()
+        pm = types.ModuleType('PhysicsMask')
+        pm.GROUP_TERRAIN = 1
+        pm.GROUP_STATIC = 4
+        pm.GROUP_VOID_STATIC = 8
+        pm.GROUP_AVATAR = 16
+        pm.GROUP_DIRT = 512
+        pm.GROUP_GRASS = 8192
+        pm.GROUP_WOOD = 32768
+        orig = 1 | 4 | 8 | 16 | 512 | 8192 | 32768
+        self.cc.filter = orig
+        self.player = PosePlayer(types.SimpleNamespace(_phys=Wrapper(self.cc)))
+        with patch.dict(sys.modules, {'PhysicsMask': pm}):
+            self.cfg(1, True)
+            self.tick()
+            self.assertEqual(self.cc.filter, 1 | 16 | 512 | 8192)
+            # Calling changePose / checkStand sees orig_filter, then restores wall filter immediately
+            self.assertTrue(self.player.changePose(0))
+            self.assertEqual(seen_filters, [('changePose', orig), ('checkStand', orig)])
+            self.assertEqual(self.cc.filter, 1 | 16 | 512 | 8192)
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
