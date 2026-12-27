@@ -311,6 +311,122 @@ def _pb_move_remove_pose_hooks():
     st.pop('pose_grace_until', None)
 
 
+def _pb_move_pose_snapshot(player):
+    result = {}
+    for name in ('pose', 'clientPose', 'inSquating', 'standCheckCor', 'coldWeaponLocked'):
+        try:
+            result[name] = repr(getattr(player, name, None))[:120]
+        except Exception as exc:
+            result[name] = '<%s>' % type(exc).__name__
+    return result
+
+
+def _pb_move_pose_code(fn):
+    fn = getattr(fn, 'im_func', getattr(fn, '__func__', fn))
+    return getattr(fn, 'func_code', getattr(fn, '__code__', None))
+
+
+def _pb_move_pose_describe(code):
+    # Preserve the interpreter version and raw bytecode too: the game's Python 2
+    # instruction format must not be decoded as the host Python's bytecode.
+    import binascii
+    import sys
+    row = dict(name=code.co_name, filename=code.co_filename,
+               line=code.co_firstlineno, argcount=code.co_argcount,
+               names=list(code.co_names)[:160], varnames=list(code.co_varnames)[:80],
+               constants=[repr(v)[:240] for v in code.co_consts[:100]],
+               bytecode=binascii.hexlify(code.co_code[:8192]).decode('ascii'),
+               python=sys.version, truncated=len(code.co_code) > 8192)
+    return row
+
+
+def _pb_move_pose_trace_begin(player, fn, name, args):
+    st = _PB_MOVE_STATE
+    if st.get('pose_trace_active') or name not in ('changePose', 'checkStand'):
+        return None
+    # Capture a bounded sample rather than profiling every frame indefinitely.
+    _, wall, _, _ = _pb_move_read_cfg()
+    bucket = '%s:%s' % ('on' if wall else 'off', name)
+    counts = st.setdefault('pose_trace_counts', {})
+    if counts.get(bucket, 0) >= 24:
+        return None
+    import sys
+    root_code = _pb_move_pose_code(fn)
+    if root_code is None:
+        st['pose_trace_status'] = 'native callable: no Python code object'
+        return None
+    if sys.getprofile() is not None:
+        st['pose_trace_status'] = 'existing profiler preserved'
+        return None
+    request = dict(method=name, args=repr(args)[:160], wall_enabled=wall,
+                   cc_filter=getattr(st.get('cc'), 'filter', None),
+                   before=_pb_move_pose_snapshot(player), events=[], truncated=False)
+    codes = st.setdefault('pose_code', {})
+    inside = [False]
+    def record(frame, event, value):
+        try:
+            code = frame.f_code
+            if event == 'call' and code is root_code:
+                inside[0] = True
+            if not inside[0]:
+                return
+            if len(request['events']) >= 160:
+                request['truncated'] = True
+                return
+            if event in ('call', 'return'):
+                key = '%s:%s:%s' % (code.co_filename, code.co_firstlineno, code.co_name)
+                if key not in codes and len(codes) < 32:
+                    codes[key] = _pb_move_pose_describe(code)
+                row = dict(event=event, code=key, line=frame.f_lineno)
+                if event == 'call':
+                    # Only record primitive arguments, never traverse game objects.
+                    local = frame.f_locals
+                    row['args'] = dict((k, repr(local[k])[:160])
+                        for k in code.co_varnames[:code.co_argcount]
+                        if k in local and (local[k] is None or
+                           isinstance(local[k], (bool, int, float, type(''), type(u'')))))
+                else:
+                    row['result'] = repr(value)[:160]
+                    row['locals'] = dict((k, repr(v)[:160])
+                        for k, v in frame.f_locals.items()
+                        if not k.startswith('_') and (v is None or
+                           isinstance(v, (bool, int, float, type(''), type(u'')))))
+                request['events'].append(row)
+            if event == 'return' and code is root_code:
+                inside[0] = False
+        except Exception as exc:
+            st['pose_trace_status'] = 'capture error: %s' % type(exc).__name__
+    try:
+        sys.setprofile(record)
+    except Exception as exc:
+        st['pose_trace_status'] = 'profiler unavailable: %s' % type(exc).__name__
+        return None
+    st['pose_trace_active'] = True
+    st['pose_trace_count'] = st.get('pose_trace_count', 0) + 1
+    counts[bucket] = counts.get(bucket, 0) + 1
+    st['pose_trace_status'] = 'captured'
+    return request, record
+
+
+def _pb_move_pose_trace_end(player, token):
+    if token is None:
+        return
+    import sys
+    st = _PB_MOVE_STATE
+    request, profiler = token
+    try:
+        if sys.getprofile() is profiler:
+            sys.setprofile(None)
+    finally:
+        st['pose_trace_active'] = False
+    request['after'] = _pb_move_pose_snapshot(player)
+    rows = st.setdefault('pose_requests', [])
+    rows.append(request)
+    del rows[:-6]
+    # Ensure the next existing diagnostic poll includes the request immediately.
+    st['last_diag'] = 0.0
+
+
 def _pb_move_install_pose_hooks(player):
     if player is None:
         return
@@ -334,6 +450,12 @@ def _pb_move_install_pose_hooks(player):
                         log.append((method_name + ':suppressed', repr(args)[:60], 'None'))
                         del log[:-12]
                         return None
+                    trace = None
+                    if self is _PB_MOVE_STATE.get('owner') and BigWorld.player() is self:
+                        try:
+                            trace = _pb_move_pose_trace_begin(self, orig_fn, method_name, args)
+                        except Exception as exc:
+                            _PB_MOVE_STATE['pose_trace_status'] = 'capture setup: %s' % type(exc).__name__
                     try:
                         # Preserve the engine's pose request, result and exceptions.
                         # Restoring the solid filter here blocks capsule expansion
@@ -346,6 +468,11 @@ def _pb_move_install_pose_hooks(player):
                                 del log[:-12]
                         return res
                     finally:
+                        if trace is not None:
+                            try:
+                                _pb_move_pose_trace_end(self, trace)
+                            except Exception as exc:
+                                _PB_MOVE_STATE['pose_trace_status'] = 'capture finish: %s' % type(exc).__name__
                         # Pose code may recreate/reset controller collision settings.
                         # Never leave the solid filter enabled between callbacks.
                         if active is not None:
@@ -472,8 +599,11 @@ def _pb_move_diag(speed, wall):
                     stance_diag=stance_diag,
                     pose_hooks_count=len(st.get('pose_hooks', {})),
                     pose_calls=st.get('pose_calls', []),
+                    stance_debug=dict(status=st.get('pose_trace_status', 'waiting for pose request'),
+                                      requests=st.get('pose_requests', []),
+                                      code=st.get('pose_code', {})),
                     physics_groups=st.get('physics_groups', {}))
-        data.update(revision='wall-pose-filter-7', player_type=type(owner).__name__,
+        data.update(revision='wall-stance-trace-8', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'),
@@ -527,7 +657,11 @@ def _pb_move_tick():
             if st['saved'] or st['anchor'] is not None:
                 _pb_move_restore()
             if player is not st['owner']:
+                _pb_move_remove_pose_hooks()
                 st.update(owner=player, cc=None, path='', last_lookup=0.0)
+            # Keep read-only stance tracing available for the successful OFF case.
+            # The wrappers do not alter collision or suppress locks without wall mode.
+            _pb_move_install_pose_hooks(player)
             st['error'] = ''
             return
         if player is None:

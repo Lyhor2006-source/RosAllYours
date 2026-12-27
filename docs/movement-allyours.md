@@ -104,3 +104,46 @@ stand/crouch/prone/stand transitions. Confirm actual animation and capsule heigh
 change, filter remaining terrain-only during transitions, and full filter
 restoration after disabling outside geometry. Obtain fresh diagnostics if the
 pose still locks; host tests cannot establish native clearance-query behavior.
+
+
+## Device rejection follow-up: wall-stance-trace-8
+
+Revision 7 is confirmed running by the supplied new device log. The screenshot
+shows Stand locked; pose/clientPose remain 1 and inSquating remains True while
+filter is 1. The user confirms normal stand/crouch/prone transitions with wall
+disabled, while jumping remains possible with wall enabled. Therefore revision 7
+has not fixed the device issue. The previous overlap-only host test did not
+model the actual rejection condition. The exact condition remains unknown.
+
+The revision 8 diagnostic retains the collision behavior but captures up to 24
+requests per method (changePose/checkStand) and wall ON/OFF combination, keeps
+the last six requests, and stores up to 32 Python code descriptions. Each request
+includes collision filter, wall flag, before/after pose fields, nested Python
+calls/returns, primitive arguments, and primitive return-frame locals. Method
+metadata includes interpreter version, bytecode, constants and referenced names.
+This allows Python 2 game code to be inspected without interpreting it as host
+Python 3 code. An existing profiler is preserved. The profiler is removed in
+finally, including on engine exceptions. Other players are not sampled.
+
+Read-only stance wrappers remain installed for the current player when wall is
+disabled so successful OFF requests can be compared. Collision mutation and
+lock-area suppression still require active local wall mode. Restore/reload
+removes class hooks before installing the current wrappers.
+
+The new stance_debug object is embedded in movement-state.json, using the same
+debug export as before. Revision 8 is diagnostic instrumentation, not a proven
+stance fix. Capture sequence: enable wall, crouch/prone, attempt standing; disable
+wall and stand successfully; export debug immediately so both requests remain
+in the six-request history. Confirm revision wall-stance-trace-8 and include the
+whole stance_debug object.
+
+Checked: 26 movement + 3 Fly + 3 No Fall Damage regressions pass, including a
+mock of rejection ON and success OFF, profiler preservation, bounded history and
+exception cleanup. Native iOS build/device execution is not available locally.
+Local static inspection: patched arm64 Mach-O client SHA-256
+b3d0d766c7d7224fb1b2a297af67643d4bc2298fa96e410272e91797fcc9e002;
+no Stand locked string or changePose/checkPoseState implementation found in that
+executable. The checkStand substring hit belongs to an unrelated barcode symbol.
+REA MCP is absent from this session; installed CLI doctor reports missing Codex
+registration. No configuration was changed. These static checks used ordinary
+Python file/package inspection, not REA decompilation.

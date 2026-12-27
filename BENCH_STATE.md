@@ -1,32 +1,41 @@
 # Bench state
 
-Ask: fix wall traversal stance lock when standing from crouch/sit/prone inside walls or props.
+Ask: fix stance lock under wall traversal; user reports OFF permits stand/crouch/
+prone, ON permits jumping but locks standing after crouch/prone. Screenshot
+shows Stand locked in Training Base. Continue the existing GitHub dylib workflow.
 
-Project: iOS arm64 / NeoX Python payload embedded via src/PythonBridge.mm.
-Repository base: 409bc63. Expected game version in project docs: 1.2026.1219.1;
-no fresh executable/hash supplied, so installed build identity is unconfirmed.
-Supplied live log: revision wall-pose-grace-6; PlayerBattleGroundAvatar;
-controller player.gameObject.____components__.3.character; filter 1;
-original filter 49021; GROUP_TERRAIN 1; group 16. These are observations from
-the supplied log, not new hardcoded constants. No offsets were introduced.
+Repository base for follow-up: 3ba7c42 main, origin
+https://github.com/Lyhor2006-source/RosAllYours.git.
+Project: iOS arm64 / NeoX embedded Python; expected project game 1.2026.1219.1.
+Confirmed supplied device revision: wall-pose-filter-7. It did NOT fix the issue.
+Controller player.gameObject.____components__.3.character; filter 1;
+original filter 49021; group 16; pose/clientPose 1; inSquating True; height 13.5.
+No current device executable/hash; installed native build identity unconfirmed.
+Locally inspected patched arm64 Mach-O SHA-256:
+b3d0d766c7d7224fb1b2a297af67643d4bc2298fa96e410272e91797fcc9e002.
+No offsets introduced. checkStand substring in that binary is unrelated barcode
+code, not evidence for the gameplay stance implementation. No cryptographic
+package protection was analyzed or modified.
 
-Changed:
-- src/MovementScript.inc: remove solid-filter stance grace; preserve terrain-only
-  filter before/after callbacks; scope to current player/fresh configuration;
-  unwrap hooks on restore/reload; revision wall-pose-filter-7.
-- tests/test_movement.py: overlap stance regression, nested callbacks, exceptions,
-  config loss/staleness, player scope, existing lock-area behavior and hook reload.
-- docs/movement-allyours.md: evidence, limitations, checks and native build command.
+Follow-up changes:
+- src/MovementScript.inc: wall-stance-trace-8 diagnostic; bounded nested Python
+  call/return samples, primitive arguments/locals, before/after pose and filter,
+  Python-version-tagged method bytecode/metadata in stance_debug. Successful
+  wall OFF requests also sampled by read-only wrappers. Existing profiler left
+  intact; cleanup in finally. No guessed forced pose, height or clearance result.
+- tests/test_movement.py: ON rejection/OFF success model and trace assertions,
+  bounds, exception cleanup, existing profiler preservation.
+- docs/movement-allyours.md: updated evidence, unresolved condition and capture steps.
 
-Written: complete source correction.
-Built: Python source compiled by test harness; C++ raw-string syntax passes.
-Native dylib/IPA: not rebuilt; Windows host has no Xcode/iOS SDK. Existing
-binary outputs do not contain this correction.
-Checked: 22 movement + 3 Fly + 3 No Fall Damage tests pass.
-Observed live: this correction has not run on the device. Original gameplay
-clearance code is unavailable; independent scene checks remain unverified.
+Written: diagnostic implementation, tests and docs; exact rejection still unknown.
+Built: embedded Python compile + C++ raw-string syntax checked. No local iOS dylib
+or IPA rebuilt (Windows, no Apple SDK/Xcode).
+Checked: 26 movement + 3 Fly + 3 No Fall Damage host tests pass.
+Observed live: revision 7 failure confirmed by user; revision 8 not run on device.
+REA skill used; MCP unavailable; CLI doctor found missing Codex registration.
+No registration/setup changes made. Static inspection used Python, not REA.
 
-Next: build using existing macOS workflow; install output; verify diagnostic
-revision wall-pose-filter-7 and actual stand/crouch/prone changes while overlapping
-geometry. Check controller height and filter, then disable outside geometry and
-confirm the original filter returns.
+Next: rebuild via existing GitHub workflow. On device enable wall, crouch/prone,
+try standing, disable wall, stand successfully, export full debug. Need
+movement-state.json revision wall-stance-trace-8 with stance_debug to identify
+actual rejecting function/condition before claiming a stance fix.

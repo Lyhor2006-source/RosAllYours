@@ -174,6 +174,7 @@ class MovementTests(unittest.TestCase):
         self.tick()
         self.assertEqual(self.cc.filter, 49021)
         self.assertFalse(self.player.checkStand())
+        self.ns['_pb_move_restore']()
         self.assertEqual(self.ns['_PB_MOVE_STATE']['pose_hooks'], {})
 
     def test_pose_exception_reapplies_wall_filter_and_propagates(self):
@@ -230,8 +231,9 @@ class MovementTests(unittest.TestCase):
         self.assertEqual(calls, [other])
         self.cfg()
         self.tick()
-        self.assertIs(cls.onEnterLockArea, on_enter)
         self.assertEqual(self.player.onEnterLockArea(), 'locked')
+        self.ns['_pb_move_restore']()
+        self.assertIs(cls.onEnterLockArea, on_enter)
 
     def test_pose_hooks_reinstall_without_stacking_and_restore_originals(self):
         cls = self.pose_player()
@@ -245,7 +247,91 @@ class MovementTests(unittest.TestCase):
         self.assertTrue(self.player.checkStand())
         self.cfg()
         self.tick()
+        self.ns['_pb_move_restore']()
         self.assertIs(cls.checkStand, original)
+
+    def test_stance_debug_captures_rejecting_helper_and_code(self):
+        cls = self.pose_player()
+        def clearance(player, requested):
+            return False
+        def change_pose(player, requested):
+            if not clearance(player, requested):
+                return None
+            player.pose = requested
+        cls.changePose = change_pose
+        self.cfg(1, True)
+        self.tick()
+        self.assertIsNone(self.player.changePose(0))
+        self.tick()
+        data = json.loads((self.directory / 'movement-state.json').read_text())
+        debug = data['stance_debug']
+        self.assertEqual(debug['status'], 'captured')
+        req = debug['requests'][-1]
+        self.assertEqual(req['before'], req['after'])
+        self.assertTrue(any(row['event'] == 'return' and row.get('result') == 'False'
+                            and 'clearance' in row['code'] for row in req['events']))
+        helper = next(code for code in debug['code'].values() if code['name'] == 'clearance')
+        self.assertIn('requested', helper['varnames'])
+        self.assertTrue(helper['bytecode'])
+        self.assertIsNone(sys.getprofile())
+
+    def test_stance_trace_compares_wall_on_rejection_with_wall_off_success(self):
+        cls = self.pose_player()
+        cc = self.cc
+        def change_pose(player, requested):
+            # Unlike the earlier overlap mock, this models the reported failure:
+            # an independent stance gate rejects terrain-only collision.
+            blocked = cc.filter == 1
+            if blocked:
+                return None
+            player.pose = requested
+        cls.changePose = change_pose
+        self.cfg(1, True)
+        self.tick()
+        self.player.changePose(0)
+        self.assertEqual(self.player.pose, 1)
+        self.cfg()
+        self.tick()
+        self.assertEqual(cc.filter, 49021)
+        self.player.changePose(0)
+        self.assertEqual(self.player.pose, 0)
+        requests = self.ns['_PB_MOVE_STATE']['pose_requests']
+        self.assertEqual([r['wall_enabled'] for r in requests], [True, False])
+        self.assertEqual([r['cc_filter'] for r in requests], [1, 49021])
+        returns = [r['events'][-1]['locals']['blocked'] for r in requests]
+        self.assertEqual(returns, ['True', 'False'])
+
+    def test_stance_debug_preserves_existing_profiler(self):
+        self.pose_player()
+        self.cfg(1, True)
+        self.tick()
+        def profiler(frame, event, arg):
+            pass
+        previous = sys.getprofile()
+        try:
+            sys.setprofile(profiler)
+            self.assertTrue(self.player.changePose(0))
+            self.assertIs(sys.getprofile(), profiler)
+            self.assertEqual(self.ns['_PB_MOVE_STATE']['pose_trace_status'], 'existing profiler preserved')
+        finally:
+            sys.setprofile(previous)
+
+    def test_stance_debug_exception_cleans_up_and_bounds_capture(self):
+        cls = self.pose_player()
+        def failing(player, requested):
+            raise ValueError('stance rejected')
+        cls.changePose = failing
+        self.cfg(1, True)
+        self.tick()
+        for _ in range(30):
+            with self.assertRaisesRegex(ValueError, 'stance rejected'):
+                self.player.changePose(0)
+        st = self.ns['_PB_MOVE_STATE']
+        self.assertEqual(st['pose_trace_count'], 24)
+        self.assertEqual(len(st['pose_requests']), 6)
+        self.assertFalse(st['pose_trace_active'])
+        self.assertIsNone(sys.getprofile())
+        self.assertEqual(self.cc.filter, 1)
 
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
@@ -347,7 +433,7 @@ class MovementTests(unittest.TestCase):
         self.cfg(2, True)
         self.tick()
         data = json.loads((self.directory / 'movement-state.json').read_text())
-        self.assertEqual(data['revision'], 'wall-pose-filter-7')
+        self.assertEqual(data['revision'], 'wall-stance-trace-8')
         self.assertEqual(data['config_status'], 'fresh')
         self.assertEqual(data['player_type'], 'NativePlayer')
         self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))
