@@ -52,3 +52,55 @@ The installed-output dylib inspected after commit 55f758f contains both movement
 The revised diagnostics include revision training-probe-2, player type, lookup member inventory, config freshness/read errors, callback tick count, velocity, requested position and immediate readback. Readback does not establish persistence through the next physics/server update. No new game offsets were introduced.
 
 Observed after the recheck: 14 movement tests and 2 Fly tests pass, including native-property/container discovery for both resolvers and diagnostic contents. iOS build and device execution remain unavailable here. This recheck did not replace the dylib or IPA output. Obtain Caches/0xposeidon/movement-state.json and fly-state.json while toggled on and moving in training. If those files are absent, obtain bootstrap-state.json and .py_err_full.txt instead to diagnose script startup before further movement changes.
+
+
+## Stance filter correction: wall-pose-filter-7
+
+The supplied device diagnostic identifies PlayerBattleGroundAvatar and controller
+player.gameObject.____components__.3.character, original filter 49021, terrain
+filter 1, group 16, and repeated pose requests returning None. It does not include
+an executable hash or the implementation of the native/gameplay clearance checks;
+None alone does not establish that a pose request succeeded or failed.
+
+The previous wall-pose-grace-6 wrappers restored the solid filter for 0.35 seconds
+on every stance callback. This reintroduced wall/prop collisions while overlapping
+geometry. The correction keeps the dynamically resolved terrain-only filter
+before and after native pose callbacks, including exceptions. Native pose
+arguments, return values, and exceptions are preserved. No pose IDs, heights,
+clearance results, or gameplay state fields are forced.
+
+Hooks apply only to the current local player with fresh wall configuration.
+Disabling, replacing the player/controller, or restoring movement removes the
+class wrappers; payload re-execution unwraps the previous revision first.
+Existing local onEnterLockArea suppression remains scoped to active wall mode.
+
+Written: src/MovementScript.inc and tests/test_movement.py.
+Built: embedded Python compiles and the C++ raw-string syntax check passes.
+No iOS dylib/IPA was rebuilt on this Windows host; Apple SDK/Xcode is absent.
+Checked: 22 movement, 3 Fly and 3 No Fall Damage host regressions pass.
+Observed live: not tested with this revision. Host stance tests model an overlap
+whose clearance depends on the controller filter. Independent scene queries in
+the actual game could still reject a stance change and require device evidence.
+
+Run from the 0xposeidon directory:
+
+```sh
+python -m unittest discover -s tests -p test_movement.py -v
+python -m unittest discover -s tests -p test_fly.py -v
+python -m unittest discover -s tests -p test_no_fall_damage.py -v
+```
+
+Build with the existing .github/workflows/build.yml on macOS. Its exact native
+configure/build commands, after the workflow prepares the payload and ImGui, are:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT="$(xcrun --sdk iphoneos --show-sdk-path)" -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY -DCMAKE_BUILD_TYPE=Release -DIMGUI_DIR="$PWD/third_party/imgui"
+cmake --build build --config Release -j
+```
+
+Device verification after installing the rebuilt artifact: confirm revision
+wall-pose-filter-7, enable wall traversal, overlap a wall and a prop, and perform
+stand/crouch/prone/stand transitions. Confirm actual animation and capsule height
+change, filter remaining terrain-only during transitions, and full filter
+restoration after disabling outside geometry. Obtain fresh diagnostics if the
+pose still locks; host tests cannot establish native clearance-query behavior.

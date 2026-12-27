@@ -121,47 +121,132 @@ class MovementTests(unittest.TestCase):
             self.tick(.05)
             self.assertEqual((self.cc.filter, self.cc.group), (1 | 4 | 8 | 16 | 512 | 8192 | 32768, 2))
 
-    def test_pose_hooks_temporarily_restore_filter_during_checkStand_and_changePose(self):
-        seen_filters = []
+    def pose_player(self):
         cc = self.cc
         class PosePlayer:
             def __init__(self, go):
                 self.gameObject = go
+                self.pose = 1
+                self.seen = []
             def checkStand(self):
-                seen_filters.append(('checkStand', cc.filter))
-                return cc.filter == (1 | 4 | 8 | 16 | 512 | 8192 | 32768)
+                self.seen.append(cc.filter)
+                # Model a solid wall overlapping the expanded standing capsule.
+                return cc.filter == 1
             def changePose(self, pose):
-                seen_filters.append(('changePose', cc.filter))
+                if not self.checkStand():
+                    return False
+                self.pose = pose
+                # Native stance changes may reset the controller's filter.
+                cc.filter = 49021
+                return True
+            def checkPoseState(self):
                 return self.checkStand()
-            def setCameraPitchWithNewPose(self, pitch, pose):
-                seen_filters.append(('camera', cc.filter))
+            def onChangePose(self, pose):
+                return self.changePose(pose)
+            def checkBreakPose(self):
+                cc.filter = 49021
+                raise ValueError('native stance failure')
+        self.player = PosePlayer(types.SimpleNamespace(_phys=Wrapper(cc)))
+        self.cc.filter = 49021
         pm = types.ModuleType('PhysicsMask')
         pm.GROUP_TERRAIN = 1
-        pm.GROUP_STATIC = 4
-        pm.GROUP_VOID_STATIC = 8
-        pm.GROUP_AVATAR = 16
-        pm.GROUP_DIRT = 512
-        pm.GROUP_GRASS = 8192
-        pm.GROUP_WOOD = 32768
-        orig = 1 | 4 | 8 | 16 | 512 | 8192 | 32768
-        self.cc.filter = orig
-        self.player = PosePlayer(types.SimpleNamespace(_phys=Wrapper(self.cc)))
-        with patch.dict(sys.modules, {'PhysicsMask': pm}):
+        self.modules_pose = patch.dict(sys.modules, {'PhysicsMask': pm})
+        self.modules_pose.start()
+        self.addCleanup(self.modules_pose.stop)
+        self.addCleanup(self.ns['_pb_move_restore'])
+        return PosePlayer
+
+    def test_stand_crouch_prone_inside_wall_keep_terrain_filter(self):
+        self.pose_player()
+        self.cfg(1, True)
+        self.tick()
+        for pose in (0, 1, 2, 0):
+            self.assertTrue(self.player.onChangePose(pose))
+            self.assertEqual(self.player.pose, pose)
+            self.assertEqual(self.cc.filter, 1)
+            self.tick(.1)
+            self.assertTrue(self.player.checkPoseState())
+            self.tick(.3)
+            self.assertEqual(self.cc.filter, 1)
+        self.assertEqual(set(self.player.seen), {1})
+        self.assertNotIn('pose_grace_until', self.ns['_PB_MOVE_STATE'])
+        self.cfg()
+        self.tick()
+        self.assertEqual(self.cc.filter, 49021)
+        self.assertFalse(self.player.checkStand())
+        self.assertEqual(self.ns['_PB_MOVE_STATE']['pose_hooks'], {})
+
+    def test_pose_exception_reapplies_wall_filter_and_propagates(self):
+        self.pose_player()
+        self.cfg(1, True)
+        self.tick()
+        with self.assertRaisesRegex(ValueError, 'native stance failure'):
+            self.player.checkBreakPose()
+        self.assertEqual(self.cc.filter, 1)
+
+    def test_other_player_pose_does_not_touch_local_controller(self):
+        cls = self.pose_player()
+        self.cfg(1, True)
+        self.tick()
+        other = cls(None)
+        # Use a distinct callback to detect any local filter assignment by a hook.
+        self.cc.filter = 49021
+        self.assertFalse(other.checkStand())
+        self.assertEqual(self.cc.filter, 49021)
+        self.assertTrue(self.player.checkStand())
+        self.assertEqual(self.cc.filter, 1)
+
+    def test_pose_callbacks_check_config_and_player_before_next_tick(self):
+        self.pose_player()
+        for mode in ('disabled', 'stale', 'missing', 'replaced'):
+            local_player = self.player
             self.cfg(1, True)
             self.tick()
-            self.assertEqual(self.cc.filter, 1)
-            # Moving the camera must NOT trigger pose grace or restore orig_filter
-            self.player.setCameraPitchWithNewPose(0.5, 0)
-            self.assertEqual(self.cc.filter, 1)
-            # Calling changePose / checkStand restores orig_filter for 0.35s grace window
-            # (covering multi-frame standCheckCor), then re-applies wall filter after 0.35s
-            self.assertTrue(self.player.changePose(0))
-            self.assertEqual(seen_filters, [('camera', 1), ('changePose', orig), ('checkStand', orig)])
-            self.assertEqual(self.cc.filter, orig)
-            self.tick(0.1)
-            self.assertEqual(self.cc.filter, orig)
-            self.tick(0.3)
-            self.assertEqual(self.cc.filter, 1)
+            self.cc.filter = 49021
+            if mode == 'disabled':
+                self.cfg()
+            elif mode == 'stale':
+                self.cfg(1, True, self.clock[0] - 10)
+            elif mode == 'missing':
+                (self.directory / 'aim_cfg.txt').unlink()
+            else:
+                self.player = None
+            self.assertFalse(local_player.checkStand())
+            self.assertEqual(self.cc.filter, 49021)
+            self.player = local_player
+
+    def test_lock_area_hook_preserves_existing_behavior_and_local_scope(self):
+        cls = self.pose_player()
+        calls = []
+        def on_enter(player):
+            calls.append(player)
+            return 'locked'
+        cls.onEnterLockArea = on_enter
+        other = cls(None)
+        self.cfg(1, True)
+        self.tick()
+        self.assertIsNone(self.player.onEnterLockArea())
+        self.assertEqual(other.onEnterLockArea(), 'locked')
+        self.assertEqual(calls, [other])
+        self.cfg()
+        self.tick()
+        self.assertIs(cls.onEnterLockArea, on_enter)
+        self.assertEqual(self.player.onEnterLockArea(), 'locked')
+
+    def test_pose_hooks_reinstall_without_stacking_and_restore_originals(self):
+        cls = self.pose_player()
+        original = cls.checkStand
+        self.cfg(1, True)
+        self.tick()
+        exec(compile(SOURCE, str(SCRIPT), 'exec'), self.ns)
+        self.assertIs(cls.checkStand, original)
+        self.tick()
+        self.assertEqual(len(self.ns['_PB_MOVE_STATE']['pose_hooks']), 5)
+        self.assertTrue(self.player.checkStand())
+        self.cfg()
+        self.tick()
+        self.assertIs(cls.checkStand, original)
+
     def test_wall_traverses_blocked_motion_and_holds_altitude(self):
         self.cfg(2, True)
         self.tick()
@@ -262,7 +347,7 @@ class MovementTests(unittest.TestCase):
         self.cfg(2, True)
         self.tick()
         data = json.loads((self.directory / 'movement-state.json').read_text())
-        self.assertEqual(data['revision'], 'wall-pose-grace-6')
+        self.assertEqual(data['revision'], 'wall-pose-filter-7')
         self.assertEqual(data['config_status'], 'fresh')
         self.assertEqual(data['player_type'], 'NativePlayer')
         self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))

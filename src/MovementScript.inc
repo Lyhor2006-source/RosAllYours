@@ -285,6 +285,32 @@ _PB_POSE_HOOK_METHODS = (
 _PB_LOCK_SUPPRESS_METHODS = ('onEnterLockArea',)
 
 
+def _pb_move_pose_filter(player):
+    st = _PB_MOVE_STATE
+    cc = st.get('cc')
+    if player is not st.get('owner') or cc is None or 'filter' not in st['saved']:
+        return None
+    # A queued stance callback can run before the next movement tick notices
+    # deactivation, stale config, player replacement, or vertical flight.
+    _, wall, fly_on, fly_vert = _pb_move_read_cfg()
+    if not wall or (fly_on and abs(fly_vert) > 1e-3) or BigWorld.player() is not player:
+        return None
+    mask = _pb_move_wall_filter(cc, st['saved']['filter'])
+    if cc.filter != mask:
+        cc.filter = mask
+    return cc, mask
+
+
+def _pb_move_remove_pose_hooks():
+    st = _PB_MOVE_STATE
+    for (cls, name), orig in list(st.get('pose_hooks', {}).items()):
+        current = getattr(cls, '__dict__', {}).get(name)
+        if getattr(current, '_pb_move_pose_wrapped', False):
+            setattr(cls, name, orig)
+    st['pose_hooks'] = {}
+    st.pop('pose_grace_until', None)
+
+
 def _pb_move_install_pose_hooks(player):
     if player is None:
         return
@@ -300,43 +326,34 @@ def _pb_move_install_pose_hooks(player):
             orig = cls_dict[name]
             if not callable(orig) or getattr(orig, '_pb_move_pose_wrapped', False):
                 break
-            suppress_while_wall = name in _PB_LOCK_SUPPRESS_METHODS
-            def _make_wrapper(orig_fn, method_name, suppress_wall):
+            def _make_wrapper(orig_fn, method_name):
                 def _wrapped(self, *args, **kwargs):
-                    cc = _PB_MOVE_STATE.get('cc')
-                    saved = _PB_MOVE_STATE.get('saved', {})
-                    wall_active = (cc is not None and 'filter' in saved)
-                    if suppress_wall and wall_active:
-                        try:
+                    active = _pb_move_pose_filter(self)
+                    if active is not None and method_name in _PB_LOCK_SUPPRESS_METHODS:
+                        log = _PB_MOVE_STATE.setdefault('pose_calls', [])
+                        log.append((method_name + ':suppressed', repr(args)[:60], 'None'))
+                        del log[:-12]
+                        return None
+                    try:
+                        # Preserve the engine's pose request, result and exceptions.
+                        # Restoring the solid filter here blocks capsule expansion
+                        # precisely when the player is overlapping a wall or prop.
+                        res = orig_fn(self, *args, **kwargs)
+                        if active is not None:
                             log = _PB_MOVE_STATE.setdefault('pose_calls', [])
-                            log.append((method_name + ':suppressed', repr(args)[:60], 'None'))
+                            log.append((method_name, repr(args)[:60], repr(res)[:60]))
                             if len(log) > 12:
                                 del log[:-12]
-                        except Exception:
-                            pass
-                        return None
-                    if wall_active and hasattr(cc, 'filter'):
-                        try:
-                            if getattr(cc, 'filter') != saved['filter']:
-                                setattr(cc, 'filter', saved['filter'])
-                            # Keep orig_filter active for 0.35s so multi-frame standCheckCor
-                            # and prone/crouch transitions finish natively without "Stand locked".
-                            _PB_MOVE_STATE['pose_grace_until'] = time.time() + 0.35
-                        except Exception:
-                            pass
-                    res = orig_fn(self, *args, **kwargs)
-                    try:
-                        log = _PB_MOVE_STATE.setdefault('pose_calls', [])
-                        log.append((method_name, repr(args)[:60], repr(res)[:60]))
-                        if len(log) > 12:
-                            del log[:-12]
-                    except Exception:
-                        pass
-                    return res
+                        return res
+                    finally:
+                        # Pose code may recreate/reset controller collision settings.
+                        # Never leave the solid filter enabled between callbacks.
+                        if active is not None:
+                            _pb_move_pose_filter(self)
                 _wrapped._pb_move_pose_wrapped = True
                 return _wrapped
             try:
-                setattr(cls, name, _make_wrapper(orig, name, suppress_while_wall))
+                setattr(cls, name, _make_wrapper(orig, name))
                 hooks[(cls, name)] = orig
             except Exception:
                 pass
@@ -346,6 +363,7 @@ def _pb_move_install_pose_hooks(player):
 def _pb_move_restore():
     st = _PB_MOVE_STATE
     cc = st['cc']
+    _pb_move_remove_pose_hooks()
     for name, value in list(st['saved'].items()):
         try:
             setattr(cc, name, value)
@@ -455,7 +473,7 @@ def _pb_move_diag(speed, wall):
                     pose_hooks_count=len(st.get('pose_hooks', {})),
                     pose_calls=st.get('pose_calls', []),
                     physics_groups=st.get('physics_groups', {}))
-        data.update(revision='wall-pose-grace-6', player_type=type(owner).__name__,
+        data.update(revision='wall-pose-filter-7', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'),
@@ -554,11 +572,10 @@ def _pb_move_tick():
             # Keep cc.group != 0 (so bit 16 of PxFilterData.word3 stays set) and clear
             # only wall/building/prop groups from cc.filter while preserving GROUP_TERRAIN
             # and all ground/engine bits so jumping, crouching, and terrain stay native.
-            in_pose_grace = now < st.get('pose_grace_until', 0.0)
             if hasattr(cc, 'filter'):
                 if 'filter' not in st['saved']:
                     st['saved']['filter'] = getattr(cc, 'filter')
-                if not in_pose_grace and getattr(cc, 'filter') != terrain_mask:
+                if getattr(cc, 'filter') != terrain_mask:
                     setattr(cc, 'filter', terrain_mask)
             if hasattr(cc, 'group'):
                 cur_grp = getattr(cc, 'group')
@@ -659,5 +676,6 @@ def _pb_move_install():
         _pb_move_diag(1.0, False)
 
 
+_pb_move_remove_pose_hooks()
 _pb_move_install()
 )POSEIDON_MOVE"
