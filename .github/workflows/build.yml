@@ -22,7 +22,9 @@ jobs:
         run: python3 -m unittest discover -s tests -p test_bomb_freeze.py -v
 
       - name: Check All-Yours movement regressions
-        run: python3 -m unittest discover -s tests -p test_movement.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_movement.py -v
+          python3 -m unittest discover -s tests -p test_diagnostic_export.py -v
 
       - name: Validate 0xposeidon Python payload & generate stub
         run: |

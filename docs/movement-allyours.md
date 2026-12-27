@@ -147,3 +147,33 @@ executable. The checkStand substring hit belongs to an unrelated barcode symbol.
 REA MCP is absent from this session; installed CLI doctor reports missing Codex
 registration. No configuration was changed. These static checks used ordinary
 Python file/package inspection, not REA decompilation.
+
+
+## Export correction: wall-stance-export-9
+
+The supplied revision 8 export ends inside the bytecode field of the diagnostic
+helper _pb_move_read_cfg. PythonBridge::ExportErrorLog read at most 8191 bytes
+per file, so movement-state.json lost its request history/results and JSON closing
+braces. This is a confirmed exporter defect, not evidence of the rejecting
+stance condition. The surviving metadata includes Avatar.changePose and runtime
+cell shim functions _st_cell, _CellSpy and _change_pose. No shim source was found
+in this repository; no behavior or attribution is inferred beyond those names.
+
+The bridge now uses src/DiagnosticFile.h to read in chunks up to 1 MiB per file.
+Files above that limit get an explicit truncation notice instead of silently
+appearing complete. The profiler excludes its own source file to avoid spending
+the code/event budget on diagnostic helpers. Hook installation reserves metadata
+for the pose methods before nested calls fill the registry. Revision is now
+wall-stance-export-9. This changes diagnostic collection/export, not stance rules.
+
+Checked: 27 movement tests and 1 native export regression pass. The export test
+compiles and runs the production reader against 30 KB JSON, verifies results at
+the end survive, checks exact-limit output, explicit truncation and absent/empty
+files. The GitHub build workflow also runs this check. No local iOS build/live
+execution occurred; existing output files are unchanged.
+
+Next capture: after installing revision 9, reproduce ON failure then OFF success
+and export the complete debug. Verify movement-state.json closes before the next
+section and includes stance_debug.requests. If available, the original device
+Caches/0xposeidon/movement-state.json from revision 8 also contains the missing
+information without requiring a new reproduction; only the old exporter cut it.

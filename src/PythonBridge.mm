@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 
 #include "PythonBridge.h"
+#include "DiagnosticFile.h"
 #include "IosPythonRuntime.h"
 #include "KeyAuth.h"
 #include "RosPayloadData.h"
@@ -159,19 +160,7 @@ bool PythonBridge::ExportErrorLog() const {
     std::string content;
     if (!dir.empty()) {
         auto appendFile = [&](const char* label, const char* relPath) {
-            if (std::FILE* f = std::fopen((dir + relPath).c_str(), "rb")) {
-                char buf[8192] = {};
-                const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
-                std::fclose(f);
-                if (n > 0) {
-                    if (!content.empty()) content += "\n---\n";
-                    content += label;
-                    content += "\n";
-                    content.append(buf, n);
-                    return true;
-                }
-            }
-            return false;
+            return AppendDiagnosticFile(content, label, dir + relPath);
         };
         if (!appendFile("[py_err_full]", "/.py_err_full.txt")) {
             appendFile("[py_err]", "/.py_err.txt");

@@ -39,3 +39,34 @@ Next: rebuild via existing GitHub workflow. On device enable wall, crouch/prone,
 try standing, disable wall, stand successfully, export full debug. Need
 movement-state.json revision wall-stance-trace-8 with stance_debug to identify
 actual rejecting function/condition before claiming a stance fix.
+
+
+Latest follow-up: user supplied Pasted text.txt attachment
+C:/Users/Lyhor/.codex/attachments/32c03f37-9feb-4b31-a213-616cc24f2356/Pasted text.txt.
+The movement JSON is truncated inside diagnostic metadata; request/results are
+missing. Confirmed ExportErrorLog has a single 8192-byte buffer reading 8191
+bytes. Surviving metadata shows game Avatar.changePose plus runtime <string>
+cell shim functions _st_cell/_CellSpy/_change_pose; shim source absent from repo.
+Do not claim an exact rejection condition from this incomplete export.
+
+Revision wall-stance-export-9 changes:
+- src/DiagnosticFile.h: reusable chunked native diagnostic reader, 1 MiB limit
+  and explicit truncation/read-error markers.
+- src/PythonBridge.mm: ExportErrorLog uses reader instead of 8191-byte prefix.
+- src/MovementScript.inc: skip own diagnostic source in profile, reserve metadata
+  for pose methods during hook installation; diagnostic revision 9.
+- tests/test_diagnostic_export.py: production C++ reader roundtrip >30 KB JSON,
+  exact-limit output, truncation marker, missing and empty files.
+- tests/test_movement.py: exclude own helpers and include checkPoseState metadata.
+- .github/workflows/build.yml: add native export test to movement checks.
+- docs/movement-allyours.md and this state: findings and capture instructions.
+
+Written: export/trace correction; stance remains unresolved.
+Built: native reader compiled and executed with g++; embedded Python/C++ raw
+string checked; no native iOS dylib/IPA built locally.
+Checked: 27 movement + 1 export tests pass.
+Observed live: supplied revision 8 export proves collection ran but request tail
+was cut; revision 9 is not device-verified.
+Next: push/build revision 9, reproduce ON reject/OFF success, obtain complete
+movement-state.json including stance_debug.requests. Alternatively the original
+revision 8 device JSON already has the missing tail; old clipboard export lacks it.

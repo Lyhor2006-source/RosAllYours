@@ -363,12 +363,13 @@ def _pb_move_pose_trace_begin(player, fn, name, args):
                    before=_pb_move_pose_snapshot(player), events=[], truncated=False)
     codes = st.setdefault('pose_code', {})
     inside = [False]
+    diagnostic_file = _pb_move_pose_code(_pb_move_pose_trace_begin).co_filename
     def record(frame, event, value):
         try:
             code = frame.f_code
             if event == 'call' and code is root_code:
                 inside[0] = True
-            if not inside[0]:
+            if not inside[0] or code.co_filename == diagnostic_file:
                 return
             if len(request['events']) >= 160:
                 request['truncated'] = True
@@ -442,6 +443,15 @@ def _pb_move_install_pose_hooks(player):
             orig = cls_dict[name]
             if not callable(orig) or getattr(orig, '_pb_move_pose_wrapped', False):
                 break
+            code = _pb_move_pose_code(orig)
+            if code is not None:
+                key = '%s:%s:%s' % (code.co_filename, code.co_firstlineno, code.co_name)
+                codes = st.setdefault('pose_code', {})
+                if key not in codes and len(codes) < 32:
+                    try:
+                        codes[key] = _pb_move_pose_describe(code)
+                    except Exception as exc:
+                        st['pose_trace_status'] = 'method metadata: %s' % type(exc).__name__
             def _make_wrapper(orig_fn, method_name):
                 def _wrapped(self, *args, **kwargs):
                     active = _pb_move_pose_filter(self)
@@ -603,7 +613,7 @@ def _pb_move_diag(speed, wall):
                                       requests=st.get('pose_requests', []),
                                       code=st.get('pose_code', {})),
                     physics_groups=st.get('physics_groups', {}))
-        data.update(revision='wall-stance-trace-8', player_type=type(owner).__name__,
+        data.update(revision='wall-stance-export-9', player_type=type(owner).__name__,
                     ticks=st.get('ticks', 0), velocity=st.get('velocity'),
                     before=st.get('before'), requested=st.get('requested'),
                     readback=st.get('readback'),

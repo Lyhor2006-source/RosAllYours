@@ -301,6 +301,19 @@ class MovementTests(unittest.TestCase):
         returns = [r['events'][-1]['locals']['blocked'] for r in requests]
         self.assertEqual(returns, ['True', 'False'])
 
+    def test_stance_trace_excludes_diagnostic_helpers_and_keeps_pose_methods(self):
+        self.pose_player()
+        self.cfg(1, True)
+        self.tick()
+        self.player.changePose(0)
+        st = self.ns['_PB_MOVE_STATE']
+        codes = list(st['pose_code'].values())
+        self.assertTrue(any(c['name'] == 'checkPoseState' for c in codes))
+        self.assertFalse(any(c['filename'] == str(SCRIPT) for c in codes))
+        events = st['pose_requests'][-1]['events']
+        self.assertFalse(any('_pb_move_' in row['code'] or ':_wrapped' in row['code']
+                             for row in events))
+
     def test_stance_debug_preserves_existing_profiler(self):
         self.pose_player()
         self.cfg(1, True)
@@ -433,7 +446,7 @@ class MovementTests(unittest.TestCase):
         self.cfg(2, True)
         self.tick()
         data = json.loads((self.directory / 'movement-state.json').read_text())
-        self.assertEqual(data['revision'], 'wall-stance-trace-8')
+        self.assertEqual(data['revision'], 'wall-stance-export-9')
         self.assertEqual(data['config_status'], 'fresh')
         self.assertEqual(data['player_type'], 'NativePlayer')
         self.assertTrue(any('movementComponents' in row['members'] for row in data['lookup_trace']))
