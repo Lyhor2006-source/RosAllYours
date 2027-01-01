@@ -94,7 +94,7 @@ struct UiModel {
 
     // --- Settings tab ---
     bool espSpectatorCount = true;
-    bool showFlyIcon = true;
+    bool showFlyIcon = false;
     float spectatorX = -1.f;
     float spectatorY = -1.f;
     bool screenCrosshair = false;
