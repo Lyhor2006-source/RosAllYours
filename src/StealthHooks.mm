@@ -84,8 +84,12 @@ static char* (*original_getenv)(const char*) = nullptr;
 static const char* _Nonnull * (*original_objc_copyClassNamesForImage)(const char*, unsigned int*) = nullptr;
 static void (*original__dyld_register_func_for_add_image)(void (*)(const struct mach_header*, intptr_t)) = nullptr;
 
-// Cache legitimate image indices
-static std::vector<uint32_t> gLegitImageIndices;
+// Cache legitimate image indices (function-local static avoids static init order fiasco
+// when __attribute__((constructor)) runs before file-scope C++ constructors).
+static std::vector<uint32_t>& LegitImageIndices() {
+    static std::vector<uint32_t> indices;
+    return indices;
+}
 static uint32_t gRealImageCount = 0;
 static bool gInitialized = false;
 
@@ -95,14 +99,15 @@ void InitializeLegitImages() {
     dispatch_once(&initOnce, ^{
         auto countFn = original__dyld_image_count ? original__dyld_image_count : _dyld_image_count;
         auto nameFn = original__dyld_get_image_name ? original__dyld_get_image_name : _dyld_get_image_name;
+        auto& indices = LegitImageIndices();
         gRealImageCount = countFn();
-        gLegitImageIndices.clear();
-        gLegitImageIndices.reserve(gRealImageCount);
+        indices.clear();
+        indices.reserve(gRealImageCount);
         
         for (uint32_t i = 0; i < gRealImageCount; i++) {
             const char* name = nameFn(i);
             if (!IsSuspiciousPath(name)) {
-                gLegitImageIndices.push_back(i);
+                indices.push_back(i);
             } else {
                 NSLog(@"[Stealth] Hiding dylib from enumeration: %s", name);
             }
@@ -110,50 +115,50 @@ void InitializeLegitImages() {
         
         gInitialized = true;
         NSLog(@"[Stealth] Initialized: %u total images, %lu legitimate", 
-              gRealImageCount, (unsigned long)gLegitImageIndices.size());
+              gRealImageCount, (unsigned long)indices.size());
     });
 }
 
 // Hooked _dyld_image_count - return only legitimate images
 static uint32_t hooked__dyld_image_count(void) {
     InitializeLegitImages();
-    return (uint32_t)gLegitImageIndices.size();
+    return (uint32_t)LegitImageIndices().size();
 }
 
 // Hooked _dyld_get_image_name - remap indices to hide suspicious dylibs
 static const char* hooked__dyld_get_image_name(uint32_t image_index) {
     InitializeLegitImages();
-    
-    if (image_index >= gLegitImageIndices.size()) {
+    const auto& indices = LegitImageIndices();
+    if (image_index >= indices.size()) {
         return nullptr;
     }
     
-    uint32_t realIndex = gLegitImageIndices[image_index];
-    return original__dyld_get_image_name(realIndex);
+    uint32_t realIndex = indices[image_index];
+    return original__dyld_get_image_name ? original__dyld_get_image_name(realIndex) : nullptr;
 }
 
 // Hooked _dyld_get_image_header
 static const struct mach_header* hooked__dyld_get_image_header(uint32_t image_index) {
     InitializeLegitImages();
-    
-    if (image_index >= gLegitImageIndices.size()) {
+    const auto& indices = LegitImageIndices();
+    if (image_index >= indices.size()) {
         return nullptr;
     }
     
-    uint32_t realIndex = gLegitImageIndices[image_index];
-    return original__dyld_get_image_header(realIndex);
+    uint32_t realIndex = indices[image_index];
+    return original__dyld_get_image_header ? original__dyld_get_image_header(realIndex) : nullptr;
 }
 
 // Hooked _dyld_get_image_vmaddr_slide
 static intptr_t hooked__dyld_get_image_vmaddr_slide(uint32_t image_index) {
     InitializeLegitImages();
-    
-    if (image_index >= gLegitImageIndices.size()) {
+    const auto& indices = LegitImageIndices();
+    if (image_index >= indices.size()) {
         return 0;
     }
     
-    uint32_t realIndex = gLegitImageIndices[image_index];
-    return original__dyld_get_image_vmaddr_slide(realIndex);
+    uint32_t realIndex = indices[image_index];
+    return original__dyld_get_image_vmaddr_slide ? original__dyld_get_image_vmaddr_slide(realIndex) : 0;
 }
 
 // Hooked dlopen - block suspicious library loads
@@ -232,7 +237,7 @@ static void hooked__dyld_register_func_for_add_image(void (*func)(const struct m
     InitializeLegitImages();
     auto hdrFn = original__dyld_get_image_header ? original__dyld_get_image_header : _dyld_get_image_header;
     auto slideFn = original__dyld_get_image_vmaddr_slide ? original__dyld_get_image_vmaddr_slide : _dyld_get_image_vmaddr_slide;
-    for (uint32_t idx : gLegitImageIndices) {
+    for (uint32_t idx : LegitImageIndices()) {
         const struct mach_header* mh = hdrFn(idx);
         if (mh) func(mh, slideFn(idx));
     }
@@ -451,7 +456,7 @@ bool IsActive() {
 }
 
 uint32_t GetHiddenImageCount() {
-    return gRealImageCount - (uint32_t)gLegitImageIndices.size();
+    return gRealImageCount - (uint32_t)LegitImageIndices().size();
 }
 
 } // namespace StealthHooks
