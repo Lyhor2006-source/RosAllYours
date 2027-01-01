@@ -168,6 +168,41 @@ bool PythonBridge::ExportErrorLog() const {
         appendFile("[movement-state.json]", "/movement-state.json");
         appendFile("[fly-state.json]", "/fly-state.json");
     }
+    @autoreleasepool {
+        NSDictionary<NSString*, NSString*>* env = [[NSProcessInfo processInfo] environment];
+        NSArray<NSString*>* sortedKeys = [[env allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        std::string stEnv;
+        std::string guardPath;
+        for (NSString* key in sortedKeys) {
+            if (![key hasPrefix:@"ST_"]) continue;
+            NSString* val = env[key];
+            if ([key isEqualToString:@"ST_GUARD"] && val.length > 0 && val.UTF8String) {
+                guardPath = val.UTF8String;
+            }
+            const char* k = key.UTF8String;
+            const char* v = ([key isEqualToString:@"ST_KC_TOKEN"]) ? "<redacted>" : (val.UTF8String ? val.UTF8String : "");
+            if (k) {
+                stEnv += k;
+                stEnv += "=";
+                stEnv += v;
+                stEnv += "\n";
+            }
+        }
+        if (!stEnv.empty()) {
+            if (!content.empty()) content += "\n";
+            content += "[st_env]\n" + stEnv;
+        }
+        if (guardPath.empty()) {
+            NSArray<NSString*>* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+            if (caches.firstObject) {
+                NSString* p = [caches.firstObject stringByAppendingPathComponent:@"st_guard.json"];
+                if (p.UTF8String) guardPath = p.UTF8String;
+            }
+        }
+        if (!guardPath.empty()) {
+            AppendDiagnosticFile(content, "[st_guard.json]", guardPath);
+        }
+    }
     if (content.empty()) {
         content = curStatus;
     } else {
